@@ -32,7 +32,9 @@ CORE = 6
 
 
 def luma(buf):
-  return np.asarray(buf.data[:buf.uv_offset]).reshape(buf.height, buf.stride)[:, :buf.width]
+  """The Y plane: rows of `stride` bytes, padded below `height` up to `uv_offset` (2048 x 1216 for 1928 x 1208)"""
+  y = np.asarray(buf.data[:buf.uv_offset])
+  return y.reshape(-1, buf.stride)[:buf.height, :buf.width]
 
 
 def main():
