@@ -27,9 +27,35 @@ IN_PATH = lambda s: (s[:, 7] < 30) & (np.abs(s[:, 8]) < 2.5) & (s[:, 9] >= 0.4) 
 
 def load(d):
   F, S = [], []
-  for f in sorted(glob.glob(os.path.join(d, 'log', '*.npz'))):
-    z = np.load(f); F.append(z['frames']); S.append(z['sprites'])
-  return (np.concatenate(F) if F else np.zeros((0, 5))), (np.concatenate(S) if S else np.zeros((0, 11)))
+  for f in sorted(glob.glob(os.path.join(d, 'log', '*.npz')), key=lambda f: int(os.path.basename(f).split('_')[0])):
+    z = np.load(f); F.append(z['frames'][:, :5]); S.append(z['sprites'][:, :11])  # the columns all versions have
+  return (np.concatenate(F) if F else np.zeros((0, 5))), (np.concatenate(S) if S else np.zeros((0, 12)))
+
+
+def match_frames(lf, of, tol=25e6):
+  """(live row, offline row) pairs of the same frame"""
+  by_id = {}
+  for j, (fid, t) in enumerate(of[:, :2]):
+    by_id.setdefault(int(fid), []).append((t, j))
+  pairs = []
+  for i, (fid, t) in enumerate(lf[:, :2]):
+    for t2, j in by_id.get(int(fid), []):
+      if abs(t2 - t) < tol:
+        pairs.append((i, j))
+        break
+  return pairs
+
+
+def by_frame(F, S):
+  """frame row -> its sprites (logs are in frame order, sprites in the order of their frames)"""
+  out = {i: [] for i in range(len(F))}
+  fids, fi = F[:, 0].astype(np.int64), 0
+  for r in S:
+    while fi < len(fids) and fids[fi] != int(r[0]):
+      fi += 1
+    if fi < len(fids):
+      out[fi].append(r)
+  return {i: np.array(v).reshape(-1, S.shape[1]) for i, v in out.items()}
 
 
 def iou(a, b):
@@ -42,15 +68,18 @@ def main(live_dir, off_dir, seg_dir=None, ego_path=None):
   lf, ls = load(live_dir); of, os_ = load(off_dir)
   out = {}
   ids = lf[:, 0].astype(np.int64)
-  gaps = np.diff(np.sort(ids))
-  out['live'] = dict(frames=len(ids), dropped=int((gaps[gaps > 1] - 1).sum()) if len(gaps) else 0,
+  gaps = np.diff(ids)  # in log order; a drop back marks a new drive
+  gaps = gaps[(gaps > 1) & (gaps < 100)]
+  out['live'] = dict(frames=len(ids), dropped=int((gaps - 1).sum()), stalls=int(len(gaps)), longest_stall_frames=int(gaps.max() - 1) if len(gaps) else 0,
                      ms_median=float(np.median(lf[:, 2])) if len(lf) else None, ms_p90=float(np.percentile(lf[:, 2], 90)) if len(lf) else None,
                      ms_max=float(lf[:, 2].max()) if len(lf) else None)
-  common = np.intersect1d(ids, of[:, 0].astype(np.int64))
-  out['frames in both'] = len(common)
+  # a frame is (frame id, start-of-frame time): ids restart with every drive, and the log's time differs by a few ms
+  pairs = match_frames(lf, of)
+  out['frames in both'] = len(pairs)
+  L, O = by_frame(lf, ls), by_frame(of, os_)
   agree = dict(live_in_path=0, offline_in_path=0, matched=0)
-  for fid in common:
-    a = ls[(ls[:, 0] == fid)]; b = os_[(os_[:, 0] == fid)]
+  for i, j in pairs:
+    a, b = L[i], O[j]
     a, b = a[IN_PATH(a)], b[IN_PATH(b)]
     agree['live_in_path'] += len(a); agree['offline_in_path'] += len(b)
     if len(a) and len(b):

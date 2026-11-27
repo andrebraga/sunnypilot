@@ -30,6 +30,9 @@ LENS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '
 
 FLOOR = {'wide': 0.8, 'road': 1.5}  # px per frame at half res (the road camera has ~4.4x the pixels per degree)
 CURV = 80  # SAD curvature (one pixel either side of the best shift, in x and in y): below, flat or a pure edge
+INVALID = -128  # crossness field value where the block match isn't trustworthy
+MIN_AX2 = 0.25 ** 2  # mean across_x^2 over a blob below which its lateral speed is not observable
+WINDOW_MARGIN = 1.5  # half-res px: road whose predicted motion comes closer than this to the search window's edge isn't measured
 F_HALF = {'wide': LENS['f'] * SCALE, 'road': 2648.0 * SCALE}
 BAND = {'wide': (28, 250, 1760, 820), 'road': (0, 480, 1928, 1208)}  # full-res x0, y0, x1, y1
 
@@ -84,6 +87,29 @@ R_WIDE_FROM_ROAD = rotvec_to_mat(LENS['road_to_wide_rotvec'])
 CAMS = {'wide': (wide_px_to_ray, wide_ray_to_px, R_WIDE_FROM_ROAD), 'road': (road_px_to_ray, road_ray_to_px, np.eye(3))}
 
 
+def silhouettes(blobs, overlap=0.3, gap_px=48):
+  """Blobs of one sign stacked on each other (overlapping horizontally, a small vertical gap) are one mover: a person's
+  legs and torso move differently and split into fragments. -> groups of blob indices"""
+  par = list(range(len(blobs)))
+
+  def root(i):
+    while par[i] != i:
+      par[i] = par[par[i]]
+      i = par[i]
+    return i
+  for i, (a, sa) in enumerate((b[0], b[1]) for b in blobs):
+    for j in range(i + 1, len(blobs)):
+      b, sb = blobs[j][0], blobs[j][1]
+      if sa != sb or min(a[2], b[2]) - max(a[0], b[0]) < overlap * min(a[2] - a[0], b[2] - b[0]):
+        continue
+      if max(a[1], b[1]) - min(a[3], b[3]) <= max(min(a[3] - a[1], b[3] - b[1]), gap_px):
+        par[root(i)] = root(j)
+  groups = {}
+  for i in range(len(blobs)):
+    groups.setdefault(root(i), []).append(i)
+  return list(groups.values())
+
+
 class CameraMovers:
   """matcher_factory(w, h) -> blockmatch.DSPMatcher (car) or a CPUMatcher (offline)"""
   def __init__(self, cam, rpy_calib, height, matcher_factory):
@@ -110,6 +136,7 @@ class CameraMovers:
     self.m = matcher_factory(self.w, self.h)
     self.dsp = hasattr(self.m, 'next_frame')
     self.prev = None
+    self.field = None  # the last frame's crossness (int8, 1/8 px per frame; INVALID: no trustworthy match): logged
 
   def set_calibration(self, rpy_calib, height):
     self.rpy, self.h_cam = np.asarray(rpy_calib, float), float(height)
@@ -120,6 +147,13 @@ class CameraMovers:
     away /= np.linalg.norm(away, axis=-1, keepdims=True) + 1e-9
     self.across = np.stack([-away[..., 1], away[..., 0]], -1).astype(np.float32)
     self.Ja = [(J * self.across).sum(-1) for J in self.J]  # each rotation field's across component
+    # the road's image motion per metre we drive forward, at each block (half-res px); nan above the horizon
+    d = self.rays @ self.car_from_cam.T
+    hit = d[..., 2] > 1e-3
+    P = np.where(hit[..., None], d * (self.h_cam / np.where(hit, d[..., 2], 1.0))[..., None], np.nan)
+    P2 = (P - np.array([1.0, 0, 0])) @ self.car_from_cam  # car frame -> this camera
+    with np.errstate(invalid='ignore'):
+      self.Jt = np.where(hit[..., None] & (P[..., :1] > 1.0), self.to_px(np.nan_to_num(P2, nan=1.0)) * SCALE - self.grid, np.nan).astype(np.float32)
 
   def ground(self, px_full):
     d = self.to_ray(np.asarray(px_full, float)) @ self.car_from_cam.T  # car frame: x fwd, y right, z down
@@ -132,14 +166,17 @@ class CameraMovers:
     half = cv2.resize(y_full, (int(W * SCALE), int(H * SCALE)), interpolation=cv2.INTER_AREA)
     return half[y0:y1, x0:x1]
 
-  def update(self, y_full, ang_dev, dt=0.05):
-    """Returns (sprites [(x0, y0, x1, y1 full-res px, sign, Z, X, height m, area m2)], band crop)"""
+  def update(self, y_full, ang_dev, dt=0.05, speed=None):
+    """Returns (sprites [(x0, y0, x1, y1 full-res px, sign, Z, X, height m, area m2, lateral speed m/s)], band crop).
+    Leaves what the sprites are made from in self.field, for the log: from it (and our motion) sprites_from_field() gives
+    exactly the car's sprites offline"""
     img = self.crop(y_full)
     if self.dsp:
       pad(img, self.w, self.h, out=self.m.next_frame()); cur = self.m.cur
     else:
       cur = pad(img, self.w, self.h)
     prev, self.prev = self.prev, cur
+    self.field = np.full((self.bh, self.bw), INVALID, np.int8)
     if prev is None:
       return [], img
     w = np.asarray(ang_dev, np.float32) * dt
@@ -154,12 +191,33 @@ class CameraMovers:
     fx, fy = -(dx + sx), -(dy + sy)  # motion of the block from the previous frame to this one, half-res px
     valid = (np.minimum(kx, ky) >= CURV) & (np.abs(dx - cx) < R) & (np.abs(dy - cy) < R)  # well localised, not at the window edge
     cross = fx * self.across[..., 0] + fy * self.across[..., 1] - (self.Ja[0] * w[0] + self.Ja[1] * w[1] + self.Ja[2] * w[2])
-    cross[~valid] = 0.0
+    # crossness in 1/8 px per frame (int8; INVALID where the match isn't trustworthy)
+    self.field = np.where(valid, np.clip(np.rint(cross * 8), -127, 127), INVALID).astype(np.int8)
+    return self.sprites_from_field(self.field, ang_dev, speed, dt), img
+
+  def measurable(self, ang_dev, speed, dt=0.05):
+    """blocks where the road's predicted motion (our rotation, and our speed over the ground plane) stays well inside
+    the block search window: near the car at speed it doesn't, and the best match in the window is then some texture
+    alias -- false crossing movers at the bottom of the band"""
+    if speed is None:
+      return np.ones((self.bh, self.bw), bool)
+    w = np.asarray(ang_dev, np.float32) * dt
+    rot = w[0] * self.J[0] + w[1] * self.J[1] + w[2] * self.J[2]
+    lim = MARGIN - R - BS
+    centre = -np.array([np.clip(round(-v), -lim, lim) for v in w @ self.J_centre], np.float32)  # the window's centre as image motion
+    pred = rot + self.Jt * (speed * dt)
+    with np.errstate(invalid='ignore'):
+      return ~(np.abs(pred - centre) > R - WINDOW_MARGIN).any(-1)  # nan (above the horizon): measurable
+
+  def sprites_from_field(self, field, ang_dev, speed=None, dt=0.05):
+    valid = (field != INVALID) & self.measurable(ang_dev, speed, dt)
+    cross = np.where(valid, field.astype(np.float32) / 8, 0.0).astype(np.float32)
     sig = float(np.median(np.abs(cross[valid]))) * 1.4826 if valid.any() else 1.0
     thr = max(FLOOR[self.cam], 5.0 * sig)
     x0, y0, _, _ = self.box
     k = BS / SCALE  # full-res px per block
-    out = []
+    blobs = []  # (box full-res, sign, cells, sum crossness * across_x, sum across_x^2)
+    ax = self.across[..., 0]
     for sign in (1, -1):
       cells = ((cross * sign) > thr).astype(np.uint8)
       if not cells.any():
@@ -171,10 +229,20 @@ class CameraMovers:
         if area < 2:
           continue
         box = [x0 / SCALE + bx * k, y0 / SCALE + by * k, x0 / SCALE + (bx + bw) * k, y0 / SCALE + (by + bh) * k]
-        Z, X = self.ground(np.array([[(box[0] + box[2]) / 2, box[3]]]))
-        Z, X = float(Z[0]), float(X[0])
-        if not np.isfinite(Z) or Z < 0.5 or Z > 60:
-          continue
-        f_full = F_HALF[self.cam] / SCALE
-        out.append((*box, sign, Z, X, (box[3] - box[1]) * Z / f_full, area * k * k * (Z / f_full) ** 2))
-    return out, img
+        m = lab == i
+        blobs.append((box, sign, int(area), float((cross[m] * ax[m]).sum()), float((ax[m] ** 2).sum())))
+    out = []
+    f_full = F_HALF[self.cam] / SCALE
+    for g in silhouettes(blobs):
+      box = [min(blobs[j][0][0] for j in g), min(blobs[j][0][1] for j in g), max(blobs[j][0][2] for j in g), max(blobs[j][0][3] for j in g)]
+      area, cax, axx = (sum(blobs[j][q] for j in g) for q in (2, 3, 4))
+      Z, X = self.ground(np.array([[(box[0] + box[2]) / 2, box[3]]]))  # by its lowest edge: its feet
+      Z, X = float(Z[0]), float(X[0])
+      if not np.isfinite(Z) or Z < 0.5 or Z > 60:
+        continue
+      # its lateral speed over the ground, measured, not differentiated: sideways motion vx shows as f vx / Z px/s
+      # horizontally, of which the cross product keeps the across_x share; least squares over its cells. Near the
+      # horizon line sideways motion looks like expansion: not observable there (nan)
+      v = cax / axx / F_HALF[self.cam] / dt * Z if axx >= MIN_AX2 * area else float('nan')
+      out.append((*box, blobs[g[0]][1], Z, X, (box[3] - box[1]) * Z / f_full, area * k * k * (Z / f_full) ** 2, v))
+    return out

@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 
 moversd on recorded footage: the same CameraMovers and Recorder as on the car, fed from the recorded (HEVC) videos and
 the logged motion and calibration, keyed by the same frame ids, so the car's live output can be compared frame by frame.
-usage: offline.py <wide ecamera.hevc> <road fcamera.hevc> <ego.npz: frame_id, ang, rpy, height> <out dir>
+usage: offline.py <wide ecamera.hevc> <road fcamera.hevc> <ego.npz: frame_id, t, ang, speed, rpy, height> <out dir> [max frames]
 """
 import os
 import subprocess
@@ -31,20 +31,21 @@ def frames(path):
     yield np.frombuffer(b, np.uint8).reshape(H, W)
 
 
-def main(wide_path, road_path, ego_path, out):
+def main(wide_path, road_path, ego_path, out, max_frames=10 ** 9):
   ego = np.load(ego_path)
   m = lambda w, h: CPUMatcher()  # noqa: E731  identical results to the car's DSP kernel
   cams = {0: CameraMovers('wide', ego['rpy'], float(ego['height']), m), 1: CameraMovers('road', ego['rpy'], float(ego['height']), m)}
   rec = Recorder(out, raw=False)
   for i, (yw, yr) in enumerate(zip(frames(wide_path), frames(road_path))):
-    if i >= len(ego['frame_id']):
+    if i >= min(len(ego['frame_id']), max_frames):
       break
     t0 = time.monotonic()
-    sw, _ = cams[0].update(yw, ego['ang'][i])
-    sr, _ = cams[1].update(yr, ego['ang'][i])
-    rec.add(int(ego['frame_id'][i]), int(ego['t'][i]), (time.monotonic() - t0) * 1e3, {0: sw, 1: sr})
-  rec.flush()
+    sw, _ = cams[0].update(yw, ego['ang'][i], speed=float(ego['speed'][i]))
+    sr, _ = cams[1].update(yr, ego['ang'][i], speed=float(ego['speed'][i]))
+    rec.add(int(ego['frame_id'][i]), int(ego['t'][i]), (time.monotonic() - t0) * 1e3, {0: sw, 1: sr}, None,
+            (cams[0].field, cams[1].field), (*ego['ang'][i], float(ego['speed'][i]), *ego['rpy'], float(ego['height'])))
+  rec.flush(wait=True)
 
 
 if __name__ == '__main__':
-  main(*sys.argv[1:5])
+  main(*sys.argv[1:5], *[int(a) for a in sys.argv[5:6]])

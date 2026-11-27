@@ -84,14 +84,16 @@ def main():
         cams = {0: CameraMovers('wide', rpy, height, DSPMatcher), 1: CameraMovers('road', rpy, height, DSPMatcher)}
       a = sm['deviceMotion'].angularVelocityDevice
       ang = (a.x, a.y, a.z)
+      v = sm['deviceMotion'].velocityDevice
+      speed = (v.x ** 2 + v.y ** 2 + v.z ** 2) ** 0.5
       t0 = time.monotonic()
-      fw = pool.submit(cams[0].update, luma(bw), ang)
-      fr = pool.submit(cams[1].update, luma(br), ang)
+      fw = pool.submit(cams[0].update, luma(bw), ang, 0.05, speed)
+      fr = pool.submit(cams[1].update, luma(br), ang, 0.05, speed)
       (sw, cw), (sr, cr) = fw.result(), fr.result()
       ms = (time.monotonic() - t0) * 1e3
-      rec.add(road.frame_id, road.timestamp_sof, ms, {0: sw, 1: sr}, (cw, cr))
+      rec.add(road.frame_id, road.timestamp_sof, ms, {0: sw, 1: sr}, (cw, cr), (cams[0].field, cams[1].field), (*ang, speed, *rpy, height))
   finally:
-    rec.flush()
+    rec.flush(wait=True)
 
 
 if __name__ == '__main__':
