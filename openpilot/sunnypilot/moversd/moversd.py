@@ -17,6 +17,7 @@ import sys
 import time
 
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor
 
 from openpilot.cereal import messaging
 from openpilot.cereal.visionipc import VisionStreamType
@@ -51,6 +52,7 @@ def main():
   while not wide.connect(False):
     time.sleep(0.1)
   rec = Recorder(ROOT)
+  pool = ThreadPoolExecutor(2)  # both cameras at once: the DSP calls and most numpy/OpenCV work release the GIL
   cams = None
   rpy, height = np.zeros(3), 1.26
   try:
@@ -83,8 +85,9 @@ def main():
       a = sm['deviceMotion'].angularVelocityDevice
       ang = (a.x, a.y, a.z)
       t0 = time.monotonic()
-      sw, cw = cams[0].update(luma(bw), ang)
-      sr, cr = cams[1].update(luma(br), ang)
+      fw = pool.submit(cams[0].update, luma(bw), ang)
+      fr = pool.submit(cams[1].update, luma(br), ang)
+      (sw, cw), (sr, cr) = fw.result(), fr.result()
       ms = (time.monotonic() - t0) * 1e3
       rec.add(road.frame_id, road.timestamp_sof, ms, {0: sw, 1: sr}, (cw, cr))
   finally:
