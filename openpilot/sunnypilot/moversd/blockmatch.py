@@ -57,6 +57,9 @@ class CPUMatcher:
       xs = (MARGIN + bx * BS + out[0] + ox)[..., None, None] + np.arange(BS)[None, :]
       cc = c.reshape(bh, BS, bw, BS).transpose(0, 2, 1, 3)
       out[k] = np.minimum(np.abs(cc - prev[ys, xs].astype(np.int16)).sum((2, 3)), 32767)
+    # off the search window the kernel has no SAD for a neighbour: 32767, as on the DSP
+    rx, ry = out[0] - cx, out[1] - cy
+    out[3][rx == -R] = 32767; out[4][rx == R] = 32767; out[5][ry == -R] = 32767; out[6][ry == R] = 32767
     return out
 
 
@@ -99,6 +102,7 @@ class DSPMatcher:
     self.params = alloc(6 * 4)
     self.nb = (w // BS) * (h // BS)
     self.out = alloc(PLANES * self.nb * 2)
+    self.scratch = alloc((2 * R + 1) ** 2 * 128)  # the kernel's cost table
     self.views = [np.frombuffer((ctypes.c_uint8 * fsize).from_address(f.va_addr), np.uint8).reshape(h + 2 * MARGIN, self.stride) for f in self.frames]
     self.out_view = np.frombuffer((ctypes.c_int16 * (PLANES * self.nb)).from_address(self.out.va_addr), np.int16).reshape(PLANES, h // BS, w // BS)
     self.params_view = np.frombuffer((ctypes.c_int32 * 6).from_address(self.params.va_addr), np.int32)
@@ -112,7 +116,7 @@ class DSPMatcher:
   def match(self, prev_idx, cur_idx, cx, cy):
     self.params_view[:] = (self.w, self.h, self.stride, R, cx, cy)
     import struct, array
-    bufs = [self.params, self.frames[cur_idx], self.frames[prev_idx], self.out]
+    bufs = [self.params, self.frames[cur_idx], self.frames[prev_idx], self.out, self.scratch]
     pra, fds, attrs, _ = self._prep(ins=[vv := memoryview(bytearray(len(bufs) * 8)), off := memoryview(bytearray(len(bufs) * 4))],
                                     outs=[timer := memoryview(bytearray(8)).cast('Q')], in_fds=[b.share_info.fd for b in bufs])
     for i, b in enumerate(bufs): struct.pack_into('i', vv, i * 8, b.size)
