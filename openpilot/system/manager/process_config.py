@@ -71,6 +71,12 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
 def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsLiveStreaming")
 
+MOVERSD_PYTHON = "/data/detbench/venv/bin/python"  # a venv with OpenCV, outside the image
+
+def moversd_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """Passive mover logger: only onroad, only when switched on by a file, only if its venv is there"""
+  return started and os.path.exists("/data/movers/ENABLE") and os.path.exists(MOVERSD_PYTHON)
+
 def use_copyparty(started, params, CP: car.CarParams) -> bool:
   return bool(params.get_bool("EnableCopyparty"))
 
@@ -185,6 +191,9 @@ procs += [
   PythonProcess("mapd_manager", "openpilot.sunnypilot.mapd.mapd_manager", always_run),
 
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
+
+  # passive: records movers cutting across our track for offline validation, publishes nothing
+  NativeProcess("moversd", "openpilot/sunnypilot/moversd", [MOVERSD_PYTHON, "moversd.py"], moversd_enabled),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):

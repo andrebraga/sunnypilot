@@ -1,0 +1,15 @@
+{
+ "model": "kb",
+ "f": 607.3930479098962,
+ "k1": -0.05143910919330289,
+ "k2": 0.0,
+ "cx": 955.155389946794,
+ "cy": 606.0930525567937,
+ "road_kr": -0.39211892304511453,
+ "road_to_wide_rotvec": [
+  -0.009649761629651333,
+  -0.019764914811885463,
+  -0.0012757434712640063
+ ],
+ "stage": "joint: plumb lines + road camera with its own distortion + infinity offset from lead-car parallax"
+}
