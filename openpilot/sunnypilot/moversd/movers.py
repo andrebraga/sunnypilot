@@ -32,6 +32,10 @@ FLOOR = {'wide': 0.8, 'road': 1.5}  # px per frame at half res (the road camera 
 CURV = 80  # SAD curvature (one pixel either side of the best shift, in x and in y): below, flat or a pure edge
 INVALID = -128  # crossness field value where the block match isn't trustworthy
 MIN_AX2 = 0.25 ** 2  # mean across_x^2 over a blob below which its lateral speed is not observable
+# The wide camera sees the dash reflected in the windshield over the near road: a fixed, textured layer over a moving
+# one, and block matching there reports motion that isn't. Blocks (wide band, 8x8 at half res) where the car's own
+# structure shows as edges in the average of ~3000 frames from two sets of daytime drives, within 8 m of road.
+REFLECTION = {'wide': np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reflection_wide.npy'))}
 WINDOW_MARGIN = 1.5  # half-res px: road whose predicted motion comes closer than this to the search window's edge isn't measured
 F_HALF = {'wide': LENS['f'] * SCALE, 'road': 2648.0 * SCALE}
 BAND = {'wide': (28, 250, 1760, 820), 'road': (0, 480, 1928, 1208)}  # full-res x0, y0, x1, y1
@@ -211,6 +215,8 @@ class CameraMovers:
 
   def sprites_from_field(self, field, ang_dev, speed=None, dt=0.05):
     valid = (field != INVALID) & self.measurable(ang_dev, speed, dt)
+    if self.cam in REFLECTION:
+      valid &= ~REFLECTION[self.cam]
     cross = np.where(valid, field.astype(np.float32) / 8, 0.0).astype(np.float32)
     sig = float(np.median(np.abs(cross[valid]))) * 1.4826 if valid.any() else 1.0
     thr = max(FLOOR[self.cam], 5.0 * sig)
