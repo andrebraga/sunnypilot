@@ -6,13 +6,14 @@ See the LICENSE.md file in the root directory for more details.
 
 Movers that cut across our track, from both road cameras, without classification.
 
-Dense flow per camera (half resolution, the band where crossers can be), our own rotation taken out with the gyro, then
-the flow component across the direction the static scene streams in as we drive (away from the point we're heading to).
+Motion per 8x8 block at half resolution (block matching: on the compute DSP in the car, numpy offline, identical), our own
+rotation taken out with the gyro, then the motion component across the direction the static scene streams in as we drive
+(away from the point we're heading to).
 Static scenery and anything moving along our track stream radially and drop out; what's left cuts across our track.
 Connected silhouettes of it, one direction at a time, are put on the road with the car's calibration: distance, lateral
 offset, height and moving silhouette area in metres.
 
-Pure numpy + OpenCV, no scipy: the same code runs on the car (live frames) and offline (recorded video).
+numpy + OpenCV, no scipy: the same code runs on the car (live frames) and offline (recorded video).
 """
 import json
 import os
@@ -20,14 +21,15 @@ import os
 import cv2
 import numpy as np
 
+from blockmatch import BS, MARGIN, R, pad
+
 W, H = 1928, 1208
 SCALE = 0.5
 VIEW_FROM_DEVICE = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], float)  # device x fwd y right z down -> camera x right y down z fwd
 LENS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lens.json')))
 
 FLOOR = {'wide': 0.8, 'road': 1.5}  # px per frame at half res (the road camera has ~4.4x the pixels per degree)
-CONF = 1e-4  # structure tensor's smaller eigenvalue: below, nothing to track (flat, dark, pure edge)
-POOL = 4
+CURV = 80  # SAD curvature (one pixel either side of the best shift, in x and in y): below, flat or a pure edge
 F_HALF = {'wide': LENS['f'] * SCALE, 'road': 2648.0 * SCALE}
 BAND = {'wide': (28, 250, 1760, 820), 'road': (0, 480, 1928, 1208)}  # full-res x0, y0, x1, y1
 
@@ -83,84 +85,96 @@ CAMS = {'wide': (wide_px_to_ray, wide_ray_to_px, R_WIDE_FROM_ROAD), 'road': (roa
 
 
 class CameraMovers:
-  def __init__(self, cam, rpy_calib, height, preset=cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST):
+  """matcher_factory(w, h) -> blockmatch.DSPMatcher (car) or a CPUMatcher (offline)"""
+  def __init__(self, cam, rpy_calib, height, matcher_factory):
     self.cam = cam
     self.to_ray, self.to_px, R_cam_road = CAMS[cam]
     x0, y0, x1, y1 = [int(v * SCALE) for v in BAND[cam]]
     self.box = (x0, y0, x1, y1)
-    ys, xs = np.mgrid[y0:y1, x0:x1].astype(np.float32)
-    grid = np.stack([xs, ys], -1)
+    self.w = ((x1 - x0 + 127) // 128) * 128  # matcher frame: width a multiple of 128, height of 8
+    self.h = ((y1 - y0) // BS) * BS
+    self.bh, self.bw = self.h // BS, self.w // BS
+    by, bx = np.mgrid[0:self.bh, 0:self.bw].astype(np.float32)
+    grid = np.stack([x0 + bx * BS + BS / 2, y0 + by * BS + BS / 2], -1)  # block centres, half-res px
     rays = self.to_ray(grid / SCALE)
     self.Rcam = R_cam_road @ VIEW_FROM_DEVICE  # device -> this camera
     eps = 1e-3; self.J = []
-    for ax in range(3):  # image flow per rad of rotation about each device axis (points at infinity)
+    for ax in range(3):  # image motion (half-res px) per rad of rotation about each device axis (points at infinity)
       w = np.zeros(3); w[ax] = eps
       Rot = rotvec_to_mat(self.Rcam @ w)
       self.J.append(((self.to_px(rays @ Rot) * SCALE - grid) / eps).astype(np.float32))
-    self.set_calibration(rpy_calib, height, rays, grid)
-    self.dis = cv2.DISOpticalFlow_create(preset)
+    self.grid, self.rays = grid, rays
+    ci = (self.bh // 2, self.bw // 2)
+    self.J_centre = np.array([J[ci] for J in self.J])  # (3 axes, 2)
+    self.set_calibration(rpy_calib, height)
+    self.m = matcher_factory(self.w, self.h)
+    self.dsp = hasattr(self.m, 'next_frame')
     self.prev = None
 
-  def set_calibration(self, rpy_calib, height, rays=None, grid=None):
-    self.rpy, self.h = np.asarray(rpy_calib, float), float(height)
+  def set_calibration(self, rpy_calib, height):
+    self.rpy, self.h_cam = np.asarray(rpy_calib, float), float(height)
     device_from_car = euler_to_mat(self.rpy)
     self.car_from_cam = device_from_car.T @ self.Rcam.T
-    if rays is None:
-      x0, y0, x1, y1 = self.box
-      ys, xs = np.mgrid[y0:y1, x0:x1].astype(np.float32); grid = np.stack([xs, ys], -1); rays = self.to_ray(grid / SCALE)
     t = self.Rcam @ (device_from_car @ np.array([1.0, 0, 0]))  # where the car is heading, in this camera
-    away = self.to_px(rays - 0.02 * t) * SCALE - grid
+    away = self.to_px(self.rays - 0.02 * t) * SCALE - self.grid
     away /= np.linalg.norm(away, axis=-1, keepdims=True) + 1e-9
     self.across = np.stack([-away[..., 1], away[..., 0]], -1).astype(np.float32)
+    self.Ja = [(J * self.across).sum(-1) for J in self.J]  # each rotation field's across component
 
   def ground(self, px_full):
     d = self.to_ray(np.asarray(px_full, float)) @ self.car_from_cam.T  # car frame: x fwd, y right, z down
-    s = np.where(d[:, 2] > 0.01, self.h / np.maximum(d[:, 2], 1e-6), np.nan)
+    s = np.where(d[:, 2] > 0.01, self.h_cam / np.maximum(d[:, 2], 1e-6), np.nan)
     return s * d[:, 0], s * d[:, 1]
 
   def crop(self, y_full):
     """y_full: full-res luma (H x W). The band at half resolution"""
     x0, y0, x1, y1 = self.box
     half = cv2.resize(y_full, (int(W * SCALE), int(H * SCALE)), interpolation=cv2.INTER_AREA)
-    return np.ascontiguousarray(half[y0:y1, x0:x1])
+    return half[y0:y1, x0:x1]
 
   def update(self, y_full, ang_dev, dt=0.05):
     """Returns (sprites [(x0, y0, x1, y1 full-res px, sign, Z, X, height m, area m2)], band crop)"""
     img = self.crop(y_full)
-    if self.prev is None:
-      self.prev = img
+    if self.dsp:
+      pad(img, self.w, self.h, out=self.m.next_frame()); cur = self.m.cur
+    else:
+      cur = pad(img, self.w, self.h)
+    prev, self.prev = self.prev, cur
+    if prev is None:
       return [], img
-    flow = self.dis.calc(self.prev, img, None)
-    sm = cv2.resize(img, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-    conf = cv2.resize(cv2.cornerMinEigenVal(sm, 5, 3), (img.shape[1], img.shape[0]), interpolation=cv2.INTER_NEAREST)
-    self.prev = img
     w = np.asarray(ang_dev, np.float32) * dt
-    rot = self.J[0] * w[0] + self.J[1] * w[1] + self.J[2] * w[2]
-    cross = ((flow - rot) * self.across).sum(-1)
-    cross[conf < CONF] = 0.0
-    valid = conf >= CONF
+    rot_c = w @ self.J_centre  # our rotation's image motion at the band centre
+    lim = MARGIN - R - BS
+    cx, cy = (int(np.clip(round(-v), -lim, lim)) for v in rot_c)  # search around where the rotation moves things
+    o = self.m.match(prev, cur, cx, cy) if self.dsp else self.m.match(prev, cur, self.w, self.h, cx, cy)
+    dx, dy, s, xm, xp, ym, yp = (o[k].astype(np.float32) for k in range(7))
+    kx, ky = xm + xp - 2 * s, ym + yp - 2 * s
+    sx = np.where(kx > 0, (xm - xp) / (2 * np.maximum(kx, 1e-6)), 0.0).clip(-0.5, 0.5)
+    sy = np.where(ky > 0, (ym - yp) / (2 * np.maximum(ky, 1e-6)), 0.0).clip(-0.5, 0.5)
+    fx, fy = -(dx + sx), -(dy + sy)  # motion of the block from the previous frame to this one, half-res px
+    valid = (np.minimum(kx, ky) >= CURV) & (np.abs(dx - cx) < R) & (np.abs(dy - cy) < R)  # well localised, not at the window edge
+    cross = fx * self.across[..., 0] + fy * self.across[..., 1] - (self.Ja[0] * w[0] + self.Ja[1] * w[1] + self.Ja[2] * w[2])
+    cross[~valid] = 0.0
     sig = float(np.median(np.abs(cross[valid]))) * 1.4826 if valid.any() else 1.0
     thr = max(FLOOR[self.cam], 5.0 * sig)
     x0, y0, _, _ = self.box
+    k = BS / SCALE  # full-res px per block
     out = []
     for sign in (1, -1):
-      m = (cross * sign > thr)
-      hh, ww = m.shape[0] // POOL, m.shape[1] // POOL
-      cells = m[:hh * POOL, :ww * POOL].reshape(hh, POOL, ww, POOL).mean((1, 3)) >= 0.25
+      cells = ((cross * sign) > thr).astype(np.uint8)
       if not cells.any():
         continue
-      cells = cv2.morphologyEx(cells.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+      cells = cv2.morphologyEx(cells, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
       n, lab, st, _ = cv2.connectedComponentsWithStats(cells)
-      labf = np.zeros(m.shape, np.int32); labf[:hh * POOL, :ww * POOL] = lab.repeat(POOL, 0).repeat(POOL, 1)
-      counts = np.bincount(labf[m].ravel(), minlength=n)
       for i in range(1, n):
-        cx, cy, cw, ch, area = st[i]
+        bx, by, bw, bh, area = st[i]
         if area < 2:
           continue
-        bx = [(x0 + cx * POOL) / SCALE, (y0 + cy * POOL) / SCALE, (x0 + (cx + cw) * POOL) / SCALE, (y0 + (cy + ch) * POOL) / SCALE]
-        Z, X = self.ground(np.array([[(bx[0] + bx[2]) / 2, bx[3]]]))
+        box = [x0 / SCALE + bx * k, y0 / SCALE + by * k, x0 / SCALE + (bx + bw) * k, y0 / SCALE + (by + bh) * k]
+        Z, X = self.ground(np.array([[(box[0] + box[2]) / 2, box[3]]]))
         Z, X = float(Z[0]), float(X[0])
         if not np.isfinite(Z) or Z < 0.5 or Z > 60:
           continue
-        out.append((*bx, sign, Z, X, (bx[3] - bx[1]) * SCALE * Z / F_HALF[self.cam], counts[i] * (Z / F_HALF[self.cam]) ** 2))
+        f_full = F_HALF[self.cam] / SCALE
+        out.append((*box, sign, Z, X, (box[3] - box[1]) * Z / f_full, area * k * k * (Z / f_full) ** 2))
     return out, img

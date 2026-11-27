@@ -8,7 +8,8 @@ See the LICENSE.md file in the root directory for more details.
 moversd: passive. Reads both road cameras' uncompressed frames and our own motion and calibration, finds movers cutting
 across our track (movers.py) and only records them (recorder.py) for offline validation against the recorded footage.
 It publishes nothing; no other process reads anything from it.
-Runs on core 6 with the OpenCV venv at /data/detbench/venv. Enabled by the file /data/movers/ENABLE.
+Block matching runs on the compute DSP (blockmatch.py); the rest on core 6, with the OpenCV venv at /data/detbench/venv.
+Enabled by the file /data/movers/ENABLE.
 """
 import os
 import signal
@@ -23,6 +24,7 @@ from msgq.visionipc import VisionIpcClient
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from movers import CameraMovers  # noqa: E402
+from blockmatch import DSPMatcher  # noqa: E402
 from recorder import Recorder  # noqa: E402
 
 ROOT = '/data/movers'
@@ -75,7 +77,7 @@ def main():
             m.set_calibration(new, h)
         rpy, height = new, h
       if cams is None:
-        cams = {0: CameraMovers('wide', rpy, height), 1: CameraMovers('road', rpy, height)}
+        cams = {0: CameraMovers('wide', rpy, height, DSPMatcher), 1: CameraMovers('road', rpy, height, DSPMatcher)}
       a = sm['deviceMotion'].angularVelocityDevice
       ang = (a.x, a.y, a.z)
       t0 = time.monotonic()

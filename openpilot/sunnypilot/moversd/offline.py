@@ -18,6 +18,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from movers import CameraMovers, W, H  # noqa: E402
+from blockmatch import CPUMatcher  # noqa: E402
 from recorder import Recorder  # noqa: E402
 
 
@@ -32,7 +33,8 @@ def frames(path):
 
 def main(wide_path, road_path, ego_path, out):
   ego = np.load(ego_path)
-  cams = {0: CameraMovers('wide', ego['rpy'], float(ego['height'])), 1: CameraMovers('road', ego['rpy'], float(ego['height']))}
+  m = lambda w, h: CPUMatcher()  # noqa: E731  identical results to the car's DSP kernel
+  cams = {0: CameraMovers('wide', ego['rpy'], float(ego['height']), m), 1: CameraMovers('road', ego['rpy'], float(ego['height']), m)}
   rec = Recorder(out, raw=False)
   for i, (yw, yr) in enumerate(zip(frames(wide_path), frames(road_path))):
     if i >= len(ego['frame_id']):

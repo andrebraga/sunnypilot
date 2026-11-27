@@ -20,6 +20,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from movers import CameraMovers  # noqa: E402
+from blockmatch import CPUMatcher  # noqa: E402
 
 IN_PATH = lambda s: (s[:, 7] < 30) & (np.abs(s[:, 8]) < 2.5) & (s[:, 9] >= 0.4) & (s[:, 10] >= 0.08)  # noqa: E731
 
@@ -68,7 +69,7 @@ def main(live_dir, off_dir, seg_dir=None, ego_path=None):
       if any(i is None for i in idx): continue
       want = set(idx); dec = {}
       for cam, name in ((0, 'ecamera.hevc'), (1, 'fcamera.hevc')):
-        m = CameraMovers('wide' if cam == 0 else 'road', ego['rpy'], float(ego['height']))
+        m = CameraMovers('wide' if cam == 0 else 'road', ego['rpy'], float(ego['height']), lambda w, h: CPUMatcher())
         for i, y in enumerate(frames(os.path.join(seg_dir, name))):
           if i in want: dec[(cam, i)] = m.crop(y)
           if i > max(want): break
