@@ -51,6 +51,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.creep_up_failed = False
     self.anticipating = False
     self.anticipation_failed = False
+    self.limo_active = False  # its plan set the acceleration this frame
+    self.limo_shaping = 0.0  # m/s^2, its target minus the unsmoothed one
     self.curve_speed = CurveSpeed(dt)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -155,12 +157,16 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
     limo_plan = self.get_limo_plan(sm, cruise_target, output_a_target_mpc, output_a_target_e2e, action_t) if limo_target is not None else None
+    # what the plan would ask for without Limo mode, for showing how much it shapes it
+    unsmoothed_a_target = min(c[0] for c in candidates)
     if limo_plan is not None:
       limo_a_target, limo_a_cruise = limo_plan
       candidates[1] = (limo_a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    self.limo_active = limo_plan is not None
+    self.limo_shaping = float(limo_plan[0] - unsmoothed_a_target) if limo_plan is not None else 0.0
     if limo_plan is not None:
       output_a_target = limo_a_target
       a_prev = self.limo.output_last

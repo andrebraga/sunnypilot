@@ -206,9 +206,16 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
   aTarget @5 :Float32;
   events @6 :List(OnroadEventSP.Event);
   e2eAlerts @7 :E2eAlerts;
+  limo @8 :Limo;
 
   deprecated :group {
     dec @0 :DynamicExperimentalControlDEPRECATED;
+  }
+
+  struct Limo {
+    enabled @0 :Bool;  # Limo mode is on
+    active @1 :Bool;  # its plan sets the acceleration this frame
+    shaping @2 :Float32;  # m/s^2, its target minus what the unsmoothed plan would ask for
   }
 
   struct DynamicExperimentalControlDEPRECATED {

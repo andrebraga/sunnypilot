@@ -143,6 +143,11 @@ class LongitudinalPlannerSP:
     longitudinalPlanSP.aTarget = float(self.output_a_target)
     longitudinalPlanSP.events = self.events_sp.to_msg()
 
+    limo = longitudinalPlanSP.limo
+    limo.enabled = bool(self.limo.enabled)
+    limo.active = bool(getattr(self, 'limo_active', False))
+    limo.shaping = float(getattr(self, 'limo_shaping', 0.0))
+
     # Smart Cruise Control
     smartCruiseControl = longitudinalPlanSP.smartCruiseControl
     # Vision Control
