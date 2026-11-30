@@ -18,6 +18,15 @@ SOFT_STOP_TIME = 2.0  # s, still rolling after this: squeeze as without it
 SOFT_STOP_SETTLE = 0.5  # s, standstill shows a little before the car really stands
 SOFT_STOP_SPEEDUP = 0.05  # m/s, rolling faster than when it started: squeeze as without it
 
+# Breakaway: from a standstill the EV6 doesn't move until the command reaches about 0.35-0.45 m/s^2 (measured on the
+# user's drives), so a plan that asks to go with 0.1-0.3 sits still for a second or more. Once the plan itself asks to
+# go, command at least this until the car rolls. It never overrides the plan's decision to stay, stop or brake
+BREAKAWAY_ACCEL = 0.45  # m/s^2
+BREAKAWAY_MIN_TARGET = 0.1  # m/s^2, the plan has to ask for at least this
+BREAKAWAY_SPEED = 0.3  # m/s, rolling: let go
+BREAKAWAY_JERK = 1.5  # m/s^3, both ways
+BREAKAWAY_CONFIRM = 0.3  # s the plan has to keep asking to go first: a start it flips back on is a hesitation
+
 
 def long_control_state_trans(CP_SP, active, long_control_state,
                              should_stop, brake_pressed, cruise_standstill):
@@ -60,6 +69,9 @@ class LongControl:
     self.soft_standstill_frames = 0
     self.soft_stop_v = 0.0
     self.soft_stopping = False
+    self.breakaway_enabled = getattr(CP, 'brand', '') == 'hyundai'
+    self.breakaway_floor = 0.0  # m/s^2, the command it holds up to while starting, eased in and out
+    self.breakaway_asked = 0.0  # s the plan has asked to go without a break
 
   def reset(self):
     self.pid.reset()
@@ -88,6 +100,9 @@ class LongControl:
                            self.soft_standstill_frames * DT_CTRL < SOFT_STOP_SETTLE and \
                            CS.vEgo <= self.soft_stop_v + SOFT_STOP_SPEEDUP
 
+    if self.long_control_state != LongCtrlState.pid:
+      self.breakaway_floor = self.breakaway_asked = 0.0
+
     if self.long_control_state == LongCtrlState.off:
       self.reset()
       output_accel = 0.
@@ -112,6 +127,27 @@ class LongControl:
       error = a_target - CS.aEgo
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
+      output_accel = self.breakaway(CS, a_target, output_accel)
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel
+
+  def breakaway(self, CS, a_target: float, output_accel: float) -> float:
+    """At least BREAKAWAY_ACCEL while the plan asks to go and the car hasn't rolled yet, eased in and back out"""
+    step = BREAKAWAY_JERK * DT_CTRL
+    if not self.breakaway_enabled or a_target < 0.0 or CS.gasPressed or CS.brakePressed:
+      # braking, or a pedal: gone at once
+      self.breakaway_floor = self.breakaway_asked = 0.0
+      return output_accel
+    if CS.vEgo < BREAKAWAY_SPEED:
+      if a_target >= BREAKAWAY_MIN_TARGET:
+        self.breakaway_asked += DT_CTRL
+        if self.breakaway_asked >= BREAKAWAY_CONFIRM:
+          self.breakaway_floor = min(max(self.breakaway_floor, output_accel) + step, BREAKAWAY_ACCEL)
+      else:
+        # not rolling yet and the plan hesitates: let go at once, it may well have a reason
+        self.breakaway_floor = self.breakaway_asked = 0.0
+    else:
+      # rolling: ease back to the plan instead of dropping to it
+      self.breakaway_floor = max(self.breakaway_floor - step, 0.0)
+    return max(output_accel, min(self.breakaway_floor, BREAKAWAY_ACCEL))
