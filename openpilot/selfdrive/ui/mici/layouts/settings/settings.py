@@ -72,8 +72,3 @@ class SettingsLayout(NavScroller):
   def _on_pairing_shown(self):
     self.set_visible(True)
     self._device_panel.scroll_to_pairing()
-
-  def open_toggles(self) -> None:
-    if not gui_app.widget_in_stack(self):
-      gui_app.push_widget(self)
-    gui_app.push_widget(self._toggles_panel)
