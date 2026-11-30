@@ -138,7 +138,7 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     self._draw_path()
     self.blendful.draw(self._rect)
 
-    if ui_state.draw_radar_tracks and sm.valid['radarTracks'] and sm.recv_frame['radarTracks'] >= ui_state.started_frame:
+    if ui_state.draw_radar_tracks and sm.valid['radarTracks'] and ui_state.received_since_started('radarTracks'):
       if (sm.updated['radarTracks'] or sm.updated['extrinsicsCalibration'] or transform_updated or
           not self.radar_tracks.projection_initialized):
         self.radar_tracks.update_radar_tracks(

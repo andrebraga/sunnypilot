@@ -27,7 +27,7 @@ class ProjectedRadarTrack:
   x: float
   y: float
   radius: float
-  color: object
+  color: rl.Color
   source_index: int
   camera_object: bool
   track_id: int
@@ -81,17 +81,27 @@ def radar_source_label(source) -> str:
   return f"{prefix}{source.startAddress:X}-{source.endAddress:X}"
 
 
+def draw_poly(center: rl.Vector2, sides: int, radius: float, rotation: float, color: rl.Color) -> None:
+  """raylib's DrawPoly (raylib_nb doesn't bind it): a regular polygon, first vertex at rotation degrees"""
+  # a triangle fan around the center, counter-clockwise on screen (y down)
+  step = 2 * math.pi / sides
+  start = math.radians(rotation)
+  points = [center] + [rl.Vector2(center.x + radius * math.cos(start - i * step), center.y + radius * math.sin(start - i * step))
+                       for i in range(sides + 1)]
+  rl.draw_triangle_fan(points, len(points), color)
+
+
 def draw_radar_source_marker(center: rl.Vector2, radius: float, color: rl.Color, source_index: int,
                              camera_object: bool = False) -> None:
   if camera_object:
-    rl.draw_poly(center, 3, radius, -90.0, color)
+    draw_poly(center, 3, radius, -90.0, color)
     return
   if source_index <= 0:
     rl.draw_circle(int(center.x), int(center.y), radius, color)
     return
   sides = (4, 3, 5, 6)[(source_index - 1) % 4]
   rotation = 45.0 if sides == 4 else -90.0
-  rl.draw_poly(center, sides, radius, rotation, color)
+  draw_poly(center, sides, radius, rotation, color)
 
 
 def radar_track_display(motion_state: int) -> tuple[rl.Color, bool]:
