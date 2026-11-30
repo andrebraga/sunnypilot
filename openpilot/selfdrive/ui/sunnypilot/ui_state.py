@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+from collections.abc import Callable
 from enum import Enum
 
 from openpilot.cereal import messaging, log, custom
@@ -29,6 +30,13 @@ class OnroadTimerStatus(Enum):
 
 
 class UIStateSP:
+  CP: "car.CarParams | None"
+  has_longitudinal_control: bool
+  chestnut_present: bool
+  chestnut_active: bool | None
+  chestnut_loading: bool
+  is_offroad: Callable[[], bool]
+
   def __init__(self):
     self.params = Params()
     self.CP_SP: custom.CarParamsSP | None = None
@@ -44,7 +52,6 @@ class UIStateSP:
     self.screensaver = ScreenSaverSP(params=self.params)
     self.screensaver_enabled: bool = False
 
-    self.accel_boost: bool = False
     self.active_bundle = None
     self.model_runner_tinygrad: bool = False
     self.active_runner_tinygrad: bool = False
@@ -175,7 +182,6 @@ class UIStateSP:
     # stock only counts the default big model's compiled pkl. a downloaded big bundle runs on the
     # chestnut just the same, so ChestnutState has to see it as available too.
     self.chestnut_compiled = self.chestnut_compiled or self.model_runner_tinygrad
-    self.accel_boost = self.params.get_bool("AccelBoostSP")
     self.blindspot = self.params.get_bool("BlindSpot")
     self.chevron_metrics = self.params.get("ChevronInfo")
     self.custom_interactive_timeout = self.params.get("InteractivityTimeout", return_default=True)
@@ -261,7 +267,7 @@ class DeviceSP:
   def __init__(self):
     self._blocked_by_screensaver: bool = False
 
-  def _set_awake(self, on: bool, _ui_state=None):
+  def _set_awake(self, on: bool, _ui_state):
     self._blocked_by_screensaver = False
 
     if not on and _ui_state.screensaver_enabled:

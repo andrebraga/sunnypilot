@@ -621,19 +621,6 @@
               ]
             },
             {
-              "key": "AccelBoostSP",
-              "widget": "toggle",
-              "title": "Acceleration Boost",
-              "description": "Adds a small push on top of sunnypilot's own acceleration, stronger in Aggressive and gentler in Relaxed. Eases off in curves and when sunnypilot slows or stops. Never goes past your set speed, and lead-car following still comes first.",
-              "enablement": [
-                {
-                  "type": "capability",
-                  "field": "has_longitudinal_control",
-                  "equals": true
-                }
-              ]
-            },
-            {
               "key": "LimoMode",
               "widget": "toggle",
               "title": "Limo Mode (Alpha)",
@@ -2266,22 +2253,9 @@
       "items": [
         {
           "key": "HyundaiLongitudinalTuning",
-          "widget": "multiple_button",
+          "widget": "toggle",
           "title": "Custom Longitudinal Tuning",
-          "options": [
-            {
-              "value": 0,
-              "label": "Off"
-            },
-            {
-              "value": 1,
-              "label": "Dynamic"
-            },
-            {
-              "value": 2,
-              "label": "Predictive"
-            }
-          ],
+          "description": "Accelerates and brakes the way your car's own cruise control does.",
           "visibility": [
             {
               "type": "capability",

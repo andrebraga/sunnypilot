@@ -22,7 +22,7 @@ def stop_behind(stop_distance, v0=8.0, gap=40.0, steps=600):
   v, a, x = v0, 0.0, 0.0
   for _ in range(steps):
     mpc.set_cur_state(v, a)
-    mpc.update(SimpleNamespace(leadOne=lead(gap - x), leadTwo=no_lead()))
+    mpc.update(None, SimpleNamespace(leadOne=lead(gap - x), leadTwo=no_lead()))
     v_next = max(float(np.interp(0.05, T_IDXS, mpc.v_solution)), 0.0)
     a = float(np.interp(0.05, T_IDXS, mpc.a_solution))
     x += (v + v_next) / 2 * 0.05
@@ -94,5 +94,5 @@ class TestStopDistance(OpenpilotTestCase):
     for mpc in (mpc_a, mpc_b):
       for _ in range(20):
         mpc.set_cur_state(25.0, 0.0)
-        mpc.update(SimpleNamespace(leadOne=lead(50.0, 25.0), leadTwo=no_lead()))
+        mpc.update(None, SimpleNamespace(leadOne=lead(50.0, 25.0), leadTwo=no_lead()))
     assert np.allclose(mpc_a.a_solution, mpc_b.a_solution)
