@@ -6,7 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 from dataclasses import dataclass
 import math
-import pyray as rl
+import raylib_nb as rl
 from opendbc.car.hyundai.radar_interface import RADAR_235_248, RADAR_3A5_3C4
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -197,7 +197,7 @@ class RadarTracksStatus:
     self._set_status(("", "none", "", "", "", ""), (), 0)
 
   def handle_mouse(self, mouse_pos) -> bool:
-    if self._settings_callback is None or not rl.check_collision_point_rec(mouse_pos, self._rect):
+    if self._settings_callback is None or not rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._rect):
       return False
 
     self._settings_callback()

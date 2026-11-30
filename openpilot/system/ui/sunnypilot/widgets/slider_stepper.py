@@ -6,7 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 from collections.abc import Callable
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.system.ui.lib.application import FontWeight, MouseEvent, MousePos, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -92,9 +92,9 @@ class SliderStepper(Widget):
     self._track_rect = rl.Rectangle(x, y + (BUTTON_SIZE - TRACK_HEIGHT) / 2, width, TRACK_HEIGHT)
 
   def _handle_mouse_press(self, mouse_pos: MousePos) -> None:
-    if rl.check_collision_point_rec(mouse_pos, self._minus_rect):
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._minus_rect):
       self._hold(-1)
-    elif rl.check_collision_point_rec(mouse_pos, self._plus_rect):
+    elif rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._plus_rect):
       self._hold(1)
     elif self._minus_rect.x + BUTTON_SIZE < mouse_pos.x < self._plus_rect.x and mouse_pos.y >= self._minus_rect.y:
       self._dragging = True

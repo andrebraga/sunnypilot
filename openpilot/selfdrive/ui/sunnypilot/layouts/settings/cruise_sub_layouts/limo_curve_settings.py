@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 from collections.abc import Callable
 from dataclasses import replace
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts.limo_curve_plot import LimoCurvePlot
 from openpilot.selfdrive.ui.ui_state import ui_state

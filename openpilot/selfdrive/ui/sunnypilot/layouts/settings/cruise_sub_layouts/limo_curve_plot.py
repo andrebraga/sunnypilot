@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
