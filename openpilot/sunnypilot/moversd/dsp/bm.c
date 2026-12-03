@@ -29,8 +29,8 @@ __attribute__((unused)) static inline unsigned sad8(const unsigned char *a, cons
   return s;
 }
 
-__attribute__((noinline)) static void match(const params_t *p, const unsigned char *cur0, const unsigned char *prev0,
-                                            short *out, HVX_Vector *cost) {
+__attribute__((noinline)) static void match(const params_t *p, const unsigned char * restrict cur0, const unsigned char * restrict prev0,
+                                            short * restrict out, HVX_Vector * restrict cost) {
   const int S = p->stride, R = p->r, bw = p->w / BS, bh = p->h / BS, nb = bw * bh;
   const unsigned char *cur = cur0 + MARGIN * S + MARGIN, *prev = prev0 + MARGIN * S + MARGIN;
   short *odx = out, *ody = out + nb, *osad = out + 2 * nb, *oxm = out + 3 * nb, *oxp = out + 4 * nb, *oym = out + 5 * nb, *oyp = out + 6 * nb;
@@ -41,14 +41,17 @@ __attribute__((noinline)) static void match(const params_t *p, const unsigned ch
     for (int sx = 0; sx < p->w; sx += 128) {
       HVX_Vector best = Q6_V_vsplat_R(0x7fffffff), code = Q6_V_vsplat_R(0);
       const unsigned char *crow = cur + by * BS * S + sx;
+      HVX_Vector cvec[BS];
+#pragma unroll
+      for (int r = 0; r < BS; r++) cvec[r] = *(const HVX_Vector *)(crow + r * S);
       for (int dy = -R; dy <= R; dy++) {
         for (int dx = -R; dx <= R; dx++) {
           const unsigned char *prow = prev + (by * BS + dy + p->cy) * S + sx + dx + p->cx;
           HVX_Vector acc = Q6_V_vzero();
+#pragma unroll
           for (int r = 0; r < BS; r++) {
-            HVX_Vector c = *(const HVX_Vector *)(crow + r * S);
             HVX_Vector q = *(const HVX_UV *)(prow + r * S);
-            acc = Q6_Vuw_vrmpyacc_VuwVubRub(acc, Q6_Vub_vabsdiff_VubVub(c, q), 0x01010101);
+            acc = Q6_Vuw_vrmpyacc_VuwVubRub(acc, Q6_Vub_vabsdiff_VubVub(cvec[r], q), 0x01010101);
           }
           HVX_Vector sum = Q6_Vw_vadd_VwVw(acc, Q6_V_vror_VR(acc, 4));  // word 2j = SAD of block j (8 columns)
           cost[(dy + R) * (2 * R + 1) + (dx + R)] = sum;
