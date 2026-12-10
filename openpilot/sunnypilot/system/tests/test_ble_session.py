@@ -494,8 +494,21 @@ class TestReconnect(OpenpilotTestCase):
     again = h.new_phone(lid=0x4321, device="/again")
     again.static = phone.static
     again.resume_start(self.comma_static(h), 10.0)
-    assert again.pop_error() == s.ERR_UNKNOWN_PHONE and not again.connected
+    assert again.pop_error() == s.ERR_UNKNOWN_PHONE and again.connected
     assert h.grant_list() == []
+    h.tick(10.0 + s.IDLE_SECONDS)
+    assert again.pop_error() == s.ERR_TIMEOUT and not again.connected
+
+  def test_unknown_key_then_known_key_on_one_link(self, mocker):
+    h, phone = self.granted(mocker)
+    again = h.new_phone(lid=0x4321, device="/again")
+    again.static = X25519PrivateKey.generate()
+    again.resume_start(self.comma_static(h), 10.0)
+    assert again.pop_error() == s.ERR_UNKNOWN_PHONE and again.connected
+    again.static = phone.static
+    again.resume_start(self.comma_static(h), 11.0)
+    assert again.connected and h.engine.connected() == 1
+    assert len(again.rpc("phones.list", 11.0)["result"]) == 1
 
   def test_remove_drops_a_live_link_at_once(self, mocker):
     h, phone = self.granted(mocker)
@@ -546,6 +559,36 @@ class TestRpcOverSession(OpenpilotTestCase):
     assert result["result"]["phones"] == 1 and result["result"]["dongle_id"] == "dongle"
     wpa.return_value = {"mode": "AP", "wpa_state": "COMPLETED", "ssid": "weedle-1234"}
     assert phone.rpc("status.get", 1.0, rid=6)["result"]["network"] == {"wifi_ssid": None, "hotspot": True}
+
+  def test_status_get_battery_voltage(self, mocker):
+    h, phone = self.session(mocker)
+    mocker.patch("openpilot.sunnypilot.system.ble.rpc.get_version", return_value="0.9.0")
+    mocker.patch("openpilot.sunnypilot.system.ble.rpc.HARDWARE.get_os_version", return_value="19.9")
+    mocker.patch("openpilot.common.hardware.comma.hardware.wpa_supplicant_cmd",
+                 return_value={"mode": "station", "wpa_state": "COMPLETED", "ssid": "home"})
+    battery = mocker.patch("openpilot.sunnypilot.system.ble.rpc.Rpc._battery_voltage", return_value=12.3)
+    assert phone.rpc("status.get", 0.0, rid=5)["result"]["battery_voltage"] == 12.3
+    battery.return_value = None  # no peripheralState yet: the key is omitted, not null
+    assert "battery_voltage" not in phone.rpc("status.get", 1.0, rid=6)["result"]
+
+  def test_status_get_device_state(self, mocker):
+    h, phone = self.session(mocker)
+    mocker.patch("openpilot.sunnypilot.system.ble.rpc.get_version", return_value="0.9.0")
+    mocker.patch("openpilot.sunnypilot.system.ble.rpc.HARDWARE.get_os_version", return_value="19.9")
+    mocker.patch("openpilot.sunnypilot.system.ble.rpc.HARDWARE.get_device_type", return_value="mici")
+    mocker.patch("openpilot.common.hardware.comma.hardware.wpa_supplicant_cmd",
+                 return_value={"mode": "station", "wpa_state": "COMPLETED", "ssid": "home"})
+    ds = mocker.patch("openpilot.sunnypilot.system.ble.rpc.Rpc._device_state",
+                      return_value={"free_space_percent": 72.5, "thermal_status": "ok", "max_temp_c": 41.0})
+    result = phone.rpc("status.get", 0.0, rid=5)["result"]
+    assert result["device_type"] == "mici"
+    assert result["free_space_percent"] == 72.5
+    assert result["thermal_status"] == "ok"
+    assert result["max_temp_c"] == 41.0
+    ds.return_value = {}
+    empty = phone.rpc("status.get", 1.0, rid=6)["result"]
+    assert empty["device_type"] == "mici"
+    assert "free_space_percent" not in empty and "thermal_status" not in empty and "max_temp_c" not in empty
 
   def test_unknown_method_is_not_found(self, mocker):
     h, phone = self.session(mocker)
@@ -622,8 +665,23 @@ class TestRpcOverSession(OpenpilotTestCase):
     big = {"jsonrpc": "2.0", "id": 3, "method": "nope", "params": {"pad": "x" * 9000}}
     h.send_record(phone, s.RPC, json.dumps(big).encode(), 0.0)
     assert phone.connected and json.loads(phone.pop_record(s.RPC))["error"]["code"] == -32601
-    h.send(phone, phone.records.seal(bytes([s.RPC]) + b" " * 17000), 0.0)
+    h.send(phone, phone.records.seal(bytes([s.RPC]) + b" " * (s.link.SESSION_CAP + 1000)), 0.0)
     assert not phone.connected
+
+  def test_params_metadata(self, mocker):
+    import base64
+    import gzip
+
+    h, phone = self.session(mocker)
+    phone.mtu = 247
+    mocker.patch("openpilot.sunnypilot.sunnylink.tools.generate_settings_schema.generate_schema", return_value={"panels": []})
+    mocker.patch("openpilot.sunnypilot.sunnylink.capabilities.generate_capabilities", return_value={"protocol_version": 1})
+    response = phone.rpc("params.metadata", 0.0)
+    encoded = response["result"]["params_metadata"]
+    decoded = json.loads(gzip.decompress(base64.b64decode(encoded)).decode("utf-8"))
+    assert decoded["panels"] == []
+    assert decoded["capabilities"] == {"protocol_version": 1}
+    assert "chestnut_active" in decoded
 
   def test_stream_rejects_disallowed_port(self, mocker):
     from openpilot.sunnypilot.system.ble import stream as st
