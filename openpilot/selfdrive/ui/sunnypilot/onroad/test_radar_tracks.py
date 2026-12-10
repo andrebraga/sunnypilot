@@ -197,7 +197,7 @@ def test_draw_radar_tracks_uses_source_shapes_with_preferred_circle(monkeypatch)
   polygons = []
   monkeypatch.setattr(radar_tracks.rl, "draw_circle", lambda x, y, radius, color: circles.append((x, radius)))
   monkeypatch.setattr(
-    radar_tracks.rl, "draw_poly",
+    radar_tracks, "draw_poly",
     lambda center, sides, radius, rotation, color: polygons.append((center.x, sides, radius, rotation)),
   )
 
@@ -221,7 +221,7 @@ def test_draw_camera_objects_uses_triangle(monkeypatch):
   point.sourceBus = 1
   polygons = []
   monkeypatch.setattr(
-    radar_tracks.rl, "draw_poly",
+    radar_tracks, "draw_poly",
     lambda center, sides, radius, rotation, color: polygons.append((center.x, sides, radius, rotation)),
   )
 
