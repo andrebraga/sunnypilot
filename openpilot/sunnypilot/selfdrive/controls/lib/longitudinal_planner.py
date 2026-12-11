@@ -5,6 +5,7 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
+import numpy as np
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
@@ -27,6 +28,9 @@ LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 
 # StopDistance: the gap to a stopped lead, in dm, 0 for stock. Stops end this much short of the planner's stop distance
 STOP_DISTANCE_PARAM = "StopDistance"
+# BrakeCeiling: strongest planned braking while the gap allows it, in dm/s^2, 0 for stock
+BRAKE_CEILING_PARAM = "BrakeCeiling"
+BRAKE_CEILING_RANGE = (8, 20)  # dm/s^2
 STOP_GAP_MARGIN = 0.0  # m
 STOP_GAP_MIN = 2.0  # m
 
@@ -72,6 +76,7 @@ class LongitudinalPlannerSP:
     self.params = Params()
     self.stop_distance = STOP_DISTANCE
     self.stop_distance_frame = -1
+    self.brake_ceiling = 0.0
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']
@@ -127,9 +132,17 @@ class LongitudinalPlannerSP:
       except Exception:
         cloudlog.exception("StopDistance unreadable, stock")
         self.stop_distance = STOP_DISTANCE
+    if self.stop_distance_frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
+      try:
+        value = int(self.params.get(BRAKE_CEILING_PARAM) or 0) if self.openpilot_longitudinal else 0
+        self.brake_ceiling = float(np.clip(value, *BRAKE_CEILING_RANGE)) / 10.0 if value > 0 else 0.0
+      except Exception:
+        cloudlog.exception("BrakeCeiling unreadable, stock")
+        self.brake_ceiling = 0.0
     for mpc in (getattr(self, 'mpc', None), getattr(self, 'mpc_anticipation', None)):
       if mpc is not None:
         mpc.stop_distance = self.stop_distance
+        mpc.brake_ceiling = self.brake_ceiling
     self.limo.stop_distance_shift = STOP_DISTANCE - self.stop_distance
 
   def publish_longitudinal_plan_sp(self, sm: messaging.SubMaster, pm: messaging.PubMaster) -> None:

@@ -180,6 +180,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LimoMode", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"LimoModeCurves", {PERSISTENT | BACKUP, JSON}},
     {"StopDistance", {PERSISTENT | BACKUP, INT, "0"}},
+    {"BrakeCeiling", {PERSISTENT | BACKUP, INT, "0"}},
     {"InteractivityTimeout", {PERSISTENT | BACKUP, INT, "0"}},
     {"IsDevelopmentBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},

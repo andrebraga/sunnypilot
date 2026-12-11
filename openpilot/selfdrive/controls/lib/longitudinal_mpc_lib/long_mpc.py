@@ -54,6 +54,7 @@ FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 6.0
+CEILING_MARGIN = 1.0  # the ceiling gives way once the gap needs more braking than this
 # A closer stop distance (sunnypilot StopDistance) only once the car crawls and nothing needs real braking. Braking
 # for a stop, moving traffic and emergencies all keep STOP_DISTANCE as their margin
 CLOSE_STOP_SPEED = (1.5, 3.0)  # m/s, now, all of it below, none above
@@ -223,6 +224,7 @@ class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
     self.stop_distance = STOP_DISTANCE
+    self.brake_ceiling = 0.0  # m/s^2, 0 for stock. Braking is kept under this while the gap still allows it
     self.stop_shift = 0.0
     self.close_in = True  # standing still, only a creep up (that checks the scene first) may close the gap
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
@@ -358,7 +360,7 @@ class LongitudinalMpc:
       self.solver.set(i, "yref", self.yref[i])
     self.solver.set(N, "yref", self.yref[N][:COST_E_DIM])
 
-    self.params[:,0] = ACCEL_MIN
+    self.params[:,0] = self.accel_floor(float(np.min(x_obstacles[0])))
     self.params[:,1] = ACCEL_MAX
     self.params[:,2] = np.min(x_obstacles, axis=1) + self.stop_distance_shift(float(np.min(x_obstacles[0])))
     self.params[:,3] = np.copy(self.a_prev)
@@ -371,6 +373,17 @@ class LongitudinalMpc:
       self.crash_cnt += 1
     else:
       self.crash_cnt = 0
+
+  def accel_floor(self, x_obstacle):
+    """Strongest braking the plan may use. brake_ceiling while the gap still allows stopping with a margin, so it
+    starts earlier and gentler. The margin shrinks the ceiling away as the gap does, down to ACCEL_MIN."""
+    ceiling = self.brake_ceiling
+    if not ceiling > 0.0 or not np.isfinite(x_obstacle):
+      return ACCEL_MIN
+    v_ego = max(float(self.x0[1]), 0.0)
+    room = x_obstacle - STOP_DISTANCE - self.stop_distance  # to where the lead would stop, less the gap kept
+    needed = v_ego ** 2 / (2.0 * room) if room > 0.1 else np.inf
+    return -float(np.clip(max(ceiling, CEILING_MARGIN * needed), ceiling, -ACCEL_MIN))
 
   def stop_distance_shift(self, x_obstacle):
     """How much further the obstacle is moved to stop closer than STOP_DISTANCE
