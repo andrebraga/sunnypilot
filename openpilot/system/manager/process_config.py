@@ -103,6 +103,13 @@ def is_stock_model(started, params, CP: car.CarParams) -> bool:
 def mapd_ready(started: bool, params: Params, CP: car.CarParams) -> bool:
   return bool(os.path.exists(Paths.mapd_root()))
 
+def bluetooth_ready(started: bool, params: Params, CP: car.CarParams) -> bool:
+  if not params.get_bool("BluetoothAllowed"):
+    return False
+  window = params.get("SunnylinkLocalConnectPhoneWindow") or {}
+  return (bool(params.get("SunnylinkLocalBleGrants")) or params.get("SunnylinkLocalConnectPhoneRequest") is not None or
+          window.get("state", "closed") != "closed")
+
 def uploader_ready(started: bool, params: Params, CP: car.CarParams) -> bool:
   if not params.get_bool("OnroadUploads"):
     return only_offroad(started, params, CP)
@@ -192,7 +199,7 @@ procs += [
 
   # passive: records movers cutting across our track for offline validation, publishes nothing
   NativeProcess("moversd", "openpilot/sunnypilot/moversd", [MOVERSD_PYTHON, "moversd.py"], moversd_enabled),
-  PythonProcess("bluetooth_manager", "openpilot.sunnypilot.system.bluetooth_manager", always_run, enabled=not PC),
+    PythonProcess("bluetooth_manager", "openpilot.sunnypilot.system.ble.bluetooth_manager", bluetooth_ready, enabled=not PC),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):
