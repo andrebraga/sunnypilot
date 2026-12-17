@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 from dataclasses import dataclass
 import math
 import raylib_nb as rl
-from opendbc.car.hyundai.radar_interface import RADAR_235_248, RADAR_3A5_3C4
+from opendbc.sunnypilot.car.hyundai.radar_interface_ext import LAYOUT_3A5
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 
@@ -33,8 +33,15 @@ class ProjectedRadarTrack:
   track_id: int
 
 
+LAYOUT_3A5_FIRST = LAYOUT_3A5.addrs.start
+LAYOUT_3A5_LAST = LAYOUT_3A5.addrs.stop - 1
+# camera-object source from the old radar interface (no longer produced)
+CAMERA_OBJECT_FIRST = 0x235
+CAMERA_OBJECT_LAST = 0x248
+
+
 def is_preferred_radar_source(source) -> bool:
-  return source.startAddress == RADAR_3A5_3C4.start_addr and source.endAddress == RADAR_3A5_3C4.end_addr
+  return source.startAddress == LAYOUT_3A5_FIRST and source.endAddress == LAYOUT_3A5_LAST
 
 
 def radar_source_sort_key(source) -> tuple[bool, int, int, int]:
@@ -62,7 +69,7 @@ def radar_track_source_index(track, sources) -> int:
 
 
 def is_camera_object_source(source) -> bool:
-  return source.startAddress == RADAR_235_248.start_addr and source.endAddress == RADAR_235_248.end_addr
+  return source.startAddress == CAMERA_OBJECT_FIRST and source.endAddress == CAMERA_OBJECT_LAST
 
 
 def radar_track_source(track, sources):
