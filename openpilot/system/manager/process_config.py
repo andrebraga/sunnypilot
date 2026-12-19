@@ -105,7 +105,8 @@ def mapd_ready(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def bluetooth_ready(started: bool, params: Params, CP: car.CarParams) -> bool:
   if not params.get_bool("BluetoothAllowed"):
-    return False
+    # once more after Bluetooth is turned off, to release the adapter it keeps attached between uses
+    return params.get_bool("BluetoothEnabled")
   window = params.get("SunnylinkLocalConnectPhoneWindow") or {}
   return (bool(params.get("SunnylinkLocalBleGrants")) or params.get("SunnylinkLocalConnectPhoneRequest") is not None or
           window.get("state", "closed") != "closed")
@@ -199,7 +200,7 @@ procs += [
 
   # passive: records movers cutting across our track for offline validation, publishes nothing
   NativeProcess("moversd", "openpilot/sunnypilot/moversd", [MOVERSD_PYTHON, "moversd.py"], moversd_enabled),
-    PythonProcess("bluetooth_manager", "openpilot.sunnypilot.system.ble.bluetooth_manager", bluetooth_ready, enabled=not PC),
+  PythonProcess("bluetooth_manager", "openpilot.sunnypilot.system.ble.bluetooth_manager", bluetooth_ready, enabled=not PC),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):

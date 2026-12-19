@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 from dataclasses import dataclass
 import math
 import raylib_nb as rl
-from opendbc.sunnypilot.car.hyundai.radar_interface_ext import LAYOUT_3A5
+from opendbc.sunnypilot.car.hyundai.radar_interface_ext import RADAR_TRACKS_3A5
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 
@@ -33,8 +33,8 @@ class ProjectedRadarTrack:
   track_id: int
 
 
-LAYOUT_3A5_FIRST = LAYOUT_3A5.addrs.start
-LAYOUT_3A5_LAST = LAYOUT_3A5.addrs.stop - 1
+LAYOUT_3A5_FIRST = RADAR_TRACKS_3A5.start_addr
+LAYOUT_3A5_LAST = RADAR_TRACKS_3A5.start_addr + RADAR_TRACKS_3A5.msg_count - 1
 # camera-object source from the old radar interface (no longer produced)
 CAMERA_OBJECT_FIRST = 0x235
 CAMERA_OBJECT_LAST = 0x248
