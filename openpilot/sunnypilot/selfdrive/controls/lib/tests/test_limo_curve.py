@@ -14,8 +14,8 @@ from openpilot.common.parameterized import parameterized
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, PARAM, PERSONALITIES, RANGES, LimoCurve, curves_from_param, \
-  curves_to_param, get_curve
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, JERK_CAP_VALS, PARAM, PERSONALITIES, RANGES, LimoCurve, \
+  curves_from_param, curves_to_param, get_curve
 from openpilot.sunnypilot.selfdrive.controls.lib.limo_mode import LimoMode, preview
 from openpilot.sunnypilot.selfdrive.controls.lib.tests.test_limo_mode import Car, drive, make_limo
 
@@ -164,10 +164,12 @@ class TestLimoCurve(OpenpilotTestCase):
 
   @parameterized.expand(CURVES)
   def test_preview(self, curve):
-    for sine in (False, True):
-      speed, accel = preview(curve, 13.9, 30.0, sine_easing=sine)
+    for sine, jerk_cap in ((False, False), (True, False), (False, True), (True, True)):
+      speed, accel = preview(curve, 13.9, 30.0, sine_easing=sine, jerk_cap=jerk_cap)
       assert len(speed) == len(accel) == 601 and np.isfinite(speed).all()
       assert accel.max() <= curve.strength + 1e-6 and speed.max() < 14.2
+      if jerk_cap:
+        assert np.abs(np.diff(accel)).max() / DT_MDL <= max(JERK_CAP_VALS) * 1.0001
 
   def test_anticipation_only_adds_braking(self):
     rng = np.random.default_rng(2)

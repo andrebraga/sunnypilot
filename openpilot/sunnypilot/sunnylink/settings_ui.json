@@ -645,6 +645,19 @@
               ]
             },
             {
+              "key": "LimoJerkCap",
+              "widget": "toggle",
+              "title": "Limo Jerk Cap",
+              "description": "Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (1.6 to 0.6 m/s\u00b3) with smooth jerk transitions.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "StopDistance",
               "widget": "option",
               "title": "Gap in Stopped Traffic",

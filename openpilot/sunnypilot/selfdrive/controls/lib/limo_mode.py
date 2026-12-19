@@ -15,8 +15,8 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import PARAM as CURVES_PARAM, SINE_PARAM, DEFAULTS, RANGES, LimoCurve, curves_from_param, \
-  ease_in_out_sine_kernel, ease_kernel, get_curve
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import PARAM as CURVES_PARAM, SINE_PARAM, JERK_CAP_PARAM, JERK_SMOOTH, \
+  DEFAULTS, RANGES, LimoCurve, curves_from_param, ease_in_out_sine_kernel, ease_kernel, get_curve, jerk_cap
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 
@@ -143,9 +143,11 @@ class LimoMode:
     self.curves = dict(DEFAULTS)
     self.curve = get_curve(self.curves)
     self.sine_easing = False
+    self.jerk_cap = False
     self.cruise = Window(RANGES["ease"].max, dt)
     self.rise = Window(2.0 * (RANGES["build"].max - RANGES["build"].min), dt)
     self.cruise_own = np.zeros_like(self.cruise.history)  # the braking cruise wanted for itself, for each of its inputs
+    self._cruise_prev = 0.0  # last input to the cruise window, what the jerk cap rate limits from
     self.blend = Window(BLEND_TIME, dt)
     self.set_curve_kernels()
     self.lookahead = self.blend.delay + LEAD_LOOKAHEAD  # how much further ahead to read the lead and model plans
@@ -165,22 +167,31 @@ class LimoMode:
       self.enabled = self.openpilot_longitudinal and self.params.get_bool("LimoMode")
       self.curves = curves_from_param(self.params.get(CURVES_PARAM))
       sine_easing = self.params.get_bool(SINE_PARAM)
-      if sine_easing != self.sine_easing:
+      jerk_cap = self.params.get_bool(JERK_CAP_PARAM)
+      if sine_easing != self.sine_easing or jerk_cap != self.jerk_cap:
         self.sine_easing = sine_easing
+        self.jerk_cap = jerk_cap
         self.set_curve_kernels()
 
   def set_curve_kernels(self) -> None:
-    self.ease_time = self.curve.ease_time
     length = 2.0 * (self.curve.build - RANGES["build"].min)
     rise_length = length if length > 2.0 * self.dt else None
-    if self.sine_easing:
-      self.cruise.set_kernel(ease_in_out_sine_kernel(self.ease_time, self.dt))
+    if self.jerk_cap:
+      # A short smooth window after the rate limit in cruise_accel: bounded jerk with rounded corners
+      self.ease_time = self.curve.ease_time
+      self.cruise.set_kernel(ease_in_out_sine_kernel(JERK_SMOOTH, self.dt))
       self.rise.set_kernel(ease_in_out_sine_kernel(rise_length, self.dt) if rise_length is not None else np.ones(1))
       self.blend.set_kernel(ease_in_out_sine_kernel(BLEND_TIME, self.dt))
     else:
-      self.cruise.set_kernel(ease_kernel(self.ease_time, self.curve.build, self.dt))
-      self.rise.set_kernel(ease_kernel(rise_length, rise_length / 2.0, self.dt) if rise_length is not None else np.ones(1))
-      self.blend.set_kernel(ease_kernel(BLEND_TIME, BLEND_ONSET, self.dt))
+      self.ease_time = self.curve.ease_time
+      if self.sine_easing:
+        self.cruise.set_kernel(ease_in_out_sine_kernel(self.ease_time, self.dt))
+        self.rise.set_kernel(ease_in_out_sine_kernel(rise_length, self.dt) if rise_length is not None else np.ones(1))
+        self.blend.set_kernel(ease_in_out_sine_kernel(BLEND_TIME, self.dt))
+      else:
+        self.cruise.set_kernel(ease_kernel(self.ease_time, self.curve.build, self.dt))
+        self.rise.set_kernel(ease_kernel(rise_length, rise_length / 2.0, self.dt) if rise_length is not None else np.ones(1))
+        self.blend.set_kernel(ease_kernel(BLEND_TIME, BLEND_ONSET, self.dt))
     self.lookahead = self.blend.delay + LEAD_LOOKAHEAD
 
   def limit_rise(self, accel: float) -> float:
@@ -194,6 +205,7 @@ class LimoMode:
       self.rise.reset(max(accel, 0.0))
     self.cruise.reset(accel)
     self.cruise_own[:] = min(accel, 0.0)
+    self._cruise_prev = accel
     self.blend.reset(accel)
     self.outputs[:] = accel
     self.a_plan = accel
@@ -221,7 +233,16 @@ class LimoMode:
   @property
   def committed_speed(self) -> float:
     """Speed after everything that's already on its way has happened"""
-    return self.v_ego + self._pending(self.cruise) + self._pending(self.blend) + self._pending_actuators
+    speed = self.v_ego + self._pending(self.cruise) + self._pending(self.blend) + self._pending_actuators
+    if self.jerk_cap:
+      # the rate-limited input can't drop to zero any sooner, the speed left in that ramp is on its way too
+      speed += self._cruise_prev * abs(self._cruise_prev) / (2.0 * self._jerk_rate())
+    return speed
+
+  def _jerk_rate(self) -> float:
+    """Cap on the acceleration ramp: stock's speed-dependent comfort ceiling, and no faster than the curve's ease"""
+    ease = max(self.curve.ease_time - JERK_SMOOTH, self.dt)
+    return min(jerk_cap(self.v_ego), self.curve.strength / ease)
 
   @fail_safe(0.0)
   def approach_distance(self, v_target: float) -> float:
@@ -287,7 +308,12 @@ class LimoMode:
     np.maximum(self.cruise.history, self.cruise_own, out=self.cruise.history)
     last = self.cruise.value
     own = clip(target, last - TARGET_STEP, last + TARGET_STEP)
-    output = self.cruise.update(clip(min(target, a_limit + CRUISE_HEADROOM), last - TARGET_STEP, last + TARGET_STEP))
+    value = clip(min(target, a_limit + CRUISE_HEADROOM), last - TARGET_STEP, last + TARGET_STEP)
+    if self.jerk_cap:
+      rate = self._jerk_rate()
+      value = clip(value, self._cruise_prev - rate * self.dt, self._cruise_prev + rate * self.dt)
+    self._cruise_prev = value
+    output = self.cruise.update(value)
     self.cruise_own[1:] = self.cruise_own[:-1]
     self.cruise_own[0] = min(own, 0.0)
     return output
@@ -342,10 +368,12 @@ class LimoMode:
     return output, a_cruise
 
 
-def preview(curve: LimoCurve, v_target: float, duration: float, sine_easing: bool = False) -> tuple[np.ndarray, np.ndarray]:
+def preview(curve: LimoCurve, v_target: float, duration: float, sine_easing: bool = False,
+            jerk_cap: bool = False) -> tuple[np.ndarray, np.ndarray]:
   """Speed and acceleration of an ideal car from a stop to v_target on an open road, every DT_MDL. It runs in the UI, keep it quick"""
   limo = LimoMode(SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.0))
   limo.sine_easing = sine_easing
+  limo.jerk_cap = jerk_cap
   limo.curves = dict.fromkeys(limo.curves, curve)
   limo.curve = curve
   limo.set_curve_kernels()

@@ -14,6 +14,10 @@ from opendbc.car.interfaces import ACCEL_MAX
 
 PARAM = "LimoModeCurves"
 SINE_PARAM = "LimoSineEasing"
+JERK_CAP_PARAM = "LimoJerkCap"
+JERK_CAP_BP = [0., 10.0, 25., 40.]  # m/s
+JERK_CAP_VALS = [1.6, 1.2, 0.8, 0.6]  # m/s^3, stock J_CRUISE's comfort ceiling by speed
+JERK_SMOOTH = 0.4  # s, window that rounds off the corners of a jerk-capped ramp
 Personality = log.LongitudinalPersonality
 PERSONALITIES = ("aggressive", "standard", "relaxed")  # as numbered in LongitudinalPersonality
 
@@ -128,3 +132,8 @@ def ease_in_out_sine_kernel(length: float, dt: float) -> np.ndarray:
   x = (np.arange(n) + 0.5) / n
   kernel = np.sin(np.pi * x)
   return kernel / kernel.sum()
+
+
+def jerk_cap(v_ego: float) -> float:
+  """Comfort jerk ceiling at this speed, m/s^3, the same profile stock cruise limits its ramp with"""
+  return float(np.interp(v_ego, JERK_CAP_BP, JERK_CAP_VALS))

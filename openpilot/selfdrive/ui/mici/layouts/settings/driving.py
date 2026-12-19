@@ -35,6 +35,8 @@ class DrivingLayoutMici(NavScroller):
                                                   "Firm braking isn't smoothed.")
     self._limo_sine = BigParamControl("limo sine easing", "LimoSineEasing",
                                       description="Ease Limo's acceleration and cruise ramps with easeInOutSine (half-sine jerk).")
+    self._limo_jerk_cap = BigParamControl("limo jerk cap", "LimoJerkCap",
+                                         description="Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling.")
 
     self._scroller.add_widgets([
       radar_tracks,
@@ -43,6 +45,7 @@ class DrivingLayoutMici(NavScroller):
       self._initial_cruise_speed,
       self._limo_mode,
       self._limo_sine,
+      self._limo_jerk_cap,
       always_on_dm_toggle,
       ldw_toggle,
       enable_openpilot,
@@ -54,6 +57,7 @@ class DrivingLayoutMici(NavScroller):
       ("DrawRadarTracks", draw_radar_tracks),
       ("LimoMode", self._limo_mode),
       ("LimoSineEasing", self._limo_sine),
+      ("LimoJerkCap", self._limo_jerk_cap),
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),

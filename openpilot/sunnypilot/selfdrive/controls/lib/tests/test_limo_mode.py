@@ -15,7 +15,8 @@ from openpilot.common.parameterized import parameterized
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, SINE_PARAM, ease_in_out_sine_kernel, ease_kernel
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, JERK_CAP_BP, JERK_CAP_PARAM, JERK_CAP_VALS, JERK_SMOOTH, SINE_PARAM, \
+  ease_in_out_sine_kernel, ease_kernel, jerk_cap
 from openpilot.sunnypilot.selfdrive.controls.lib.limo_mode import LimoMode, BLEND_ONSET, BLEND_TIME, CRUISE_DECEL, CRUISE_HEADROOM, \
   DISTURBANCE_MAX, VISION_TIME, smoothstep
 
@@ -80,6 +81,68 @@ class TestLimoMode(OpenpilotTestCase):
     out = np.array([window.update(1.0) for _ in range(len(kernel))])
     t = np.arange(1, len(kernel) + 1) / len(kernel)
     assert np.abs(out - (1.0 - np.cos(np.pi * t)) / 2.0).max() < 1e-6
+
+  @parameterized.expand([(p,) for p in ("aggressive", "standard", "relaxed")])
+  def test_jerk_cap_bounds_the_ramp_and_has_soft_ends(self, personality):
+    limo = make_limo()
+    limo.curves = dict.fromkeys(limo.curves, DEFAULTS[personality])
+    limo.curve = DEFAULTS[personality]
+    limo.jerk_cap = True
+    limo.set_curve_kernels()
+    strength = limo.curve.strength
+    cap = min(jerk_cap(0.0), strength / max(limo.curve.ease_time - JERK_SMOOTH, DT_MDL))
+    limo.reset(0.0)
+    limo.v_ego = 0.0
+    out = np.array([limo.cruise_accel(strength, ACCEL_MAX) for _ in range(int(4.0 / DT_MDL))])
+    jerk = np.diff(np.r_[0.0, out]) / DT_MDL
+    assert np.abs(jerk).max() <= cap * 1.0001
+    assert abs(jerk[0]) < 0.35 * cap and abs(jerk[-1]) < 0.05 * cap  # the short window rounds the corners
+    assert abs(out[-1] - strength) < 1e-3 * strength
+
+  def test_jerk_cap_follows_stock_speed_profile(self):
+    assert JERK_CAP_BP == [0., 10.0, 25., 40.] and JERK_CAP_VALS == [1.6, 1.2, 0.8, 0.6]
+    for speed in JERK_CAP_BP:
+      limo = make_limo()
+      limo.curve = DEFAULTS["standard"]
+      limo.jerk_cap = True
+      limo.set_curve_kernels()
+      limo.reset(0.0)
+      limo.v_ego = speed
+      out = np.array([limo.cruise_accel(ACCEL_MAX, ACCEL_MAX) for _ in range(int(5.0 / DT_MDL))])
+      jerk = np.abs(np.diff(np.r_[0.0, out]) / DT_MDL).max()
+      assert 0.99 * jerk_cap(speed) < jerk <= jerk_cap(speed) * 1.0001
+
+  def test_jerk_cap_respects_curve_ease(self):
+    limo = make_limo()
+    limo.curve = DEFAULTS["relaxed"]  # its ease time is slower than the comfort cap
+    limo.jerk_cap = True
+    limo.set_curve_kernels()
+    limo.reset(0.0)
+    limo.v_ego = 0.0
+    out = np.array([limo.cruise_accel(limo.curve.strength, ACCEL_MAX) for _ in range(int(4.0 / DT_MDL))])
+    jerk = np.abs(np.diff(np.r_[0.0, out]) / DT_MDL).max()
+    expected = limo.curve.strength / (limo.curve.ease_time - JERK_SMOOTH)
+    assert expected < jerk_cap(0.0)
+    assert 0.99 * expected < jerk <= expected * 1.0001
+
+  def test_jerk_cap_param_switches_kernels(self):
+    params = Params()
+    params.put_bool(SINE_PARAM, False, block=True)
+    params.put_bool(JERK_CAP_PARAM, False, block=True)
+    limo = make_limo()
+    limo.frame = -1
+    limo.update_params()
+    before = limo.cruise.kernel.copy()
+    params.put_bool(JERK_CAP_PARAM, True, block=True)
+    limo.frame = -1
+    limo.update_params()
+    assert limo.jerk_cap
+    assert np.abs(limo.cruise.kernel - before).max() > 0.0
+    kernel = ease_in_out_sine_kernel(JERK_SMOOTH, DT_MDL)
+    assert np.abs(limo.cruise.kernel[:len(kernel)] - kernel).max() < 1e-12
+    assert np.abs(limo.blend.kernel - ease_in_out_sine_kernel(BLEND_TIME, DT_MDL)).max() < 1e-12
+    assert limo.ease_time == limo.curve.ease_time
+    params.remove(JERK_CAP_PARAM)
 
   def test_sine_easing_param_switches_kernels(self):
     params = Params()
@@ -159,6 +222,21 @@ class TestLimoMode(OpenpilotTestCase):
     assert abs(v[-1] - v_cruise) < 0.02
     overshoot = (max(v) - v_cruise) if v_cruise > v0 else (v_cruise - min(v))
     assert overshoot < 0.05
+
+  @parameterized.expand([(0.0, 13.9), (10.0, 25.0), (25.0, 33.0), (28.0, 30.0), (30.0, 25.0), (19.4, 13.9), (19.4, 27.8)])
+  def test_jerk_cap_reaches_set_speed_without_overshoot(self, v0, v_cruise):
+    limo, car = make_limo(), Car(v0)
+    limo.jerk_cap = True
+    limo.set_curve_kernels()
+    v, out = [], []
+    for _ in range(60 * 20):
+      out.append(drive(limo, car, 1, v_cruise)[0])
+      v.append(car.v)
+    assert abs(v[-1] - v_cruise) < 0.02
+    overshoot = (max(v) - v_cruise) if v_cruise > v0 else (v_cruise - min(v))
+    assert overshoot < 0.05
+    jerk = np.abs(np.diff(out, prepend=out[0])) / DT_MDL
+    assert jerk.max() <= max(jerk_cap(x) for x in np.linspace(v0, v_cruise, 100)) * 1.0001
 
   @parameterized.expand([(p, v) for p in (Personality.aggressive, Personality.standard, Personality.relaxed) for v in (3.0, 15.0, 30.0)])
   def test_jerk_is_continuous(self, personality, dv):

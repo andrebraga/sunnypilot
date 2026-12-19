@@ -42,6 +42,12 @@ sections:
     description: "Ease Limo's acceleration and cruise ramps with an easeInOutSine curve (half-sine jerk), instead of the default ease."
     enablement:
     - $ref: '#/macros/longitudinal'
+  - key: LimoJerkCap
+    widget: toggle
+    title: Limo Jerk Cap
+    description: "Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (1.6 to 0.6 m/s³) with smooth jerk transitions."
+    enablement:
+    - $ref: '#/macros/longitudinal'
   - key: StopDistance
     widget: option
     title: Gap in Stopped Traffic

@@ -86,6 +86,11 @@ class CruiseLayout(Widget):
                      "instead of the default ease."),
       param="LimoSineEasing")
 
+    self.limo_jerk_cap_toggle = toggle_item_sp(
+      title=tr("Limo Jerk Cap"),
+      description=tr("Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (1.6 to 0.6 m/s³) with smooth jerk transitions."),
+      param="LimoJerkCap")
+
     self.limo_curve_button = simple_button_item_sp(
       button_text=lambda: tr("Limo Curve"),
       button_width=800,
@@ -131,6 +136,7 @@ class CruiseLayout(Widget):
       self.scc_m_toggle,
       self.limo_mode_toggle,
       self.limo_sine_toggle,
+      self.limo_jerk_cap_toggle,
       self.limo_curve_button,
       self.stop_distance_item,
       self.custom_acc_toggle,
@@ -196,6 +202,7 @@ class CruiseLayout(Widget):
 
       self.limo_mode_toggle.action_item.set_enabled(has_long)
       self.limo_sine_toggle.action_item.set_enabled(has_long)
+      self.limo_jerk_cap_toggle.action_item.set_enabled(has_long)
       self.limo_curve_button.action_item.set_enabled(has_long)
       self.stop_distance_item.action_item.set_enabled(has_long)
 
@@ -216,6 +223,7 @@ class CruiseLayout(Widget):
       self.icbm_toggle.action_item.set_enabled(False)
       self.limo_mode_toggle.action_item.set_enabled(False)
       self.limo_sine_toggle.action_item.set_enabled(False)
+      self.limo_jerk_cap_toggle.action_item.set_enabled(False)
       self.limo_curve_button.action_item.set_enabled(False)
       self.stop_distance_item.action_item.set_enabled(False)
       self.icbm_toggle.set_description(tr(ONROAD_ONLY_DESCRIPTION))
