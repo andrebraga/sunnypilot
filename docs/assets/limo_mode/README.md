@@ -50,37 +50,31 @@ shaping mode. The capture shows Standard with Limo Jerk Cap on (`0–50 km/h`, `
 
 Invalid or out-of-range stored curves fall back to the defaults or clamp to the ranges.
 
-### How the toggles change the curve
+### How the toggles change the Limo Curve editor plots
 
-The toggles reshape the same curve; they are not separate curve presets. This is the Standard curve above
-(`strength 2.00`, `build-up 0.20 s`, `ease-off 1.4 s`) run through the actual `preview()` function that feeds the
-Limo Curve screen:
+The toggles change the two plots inside the Limo Curve editor itself: the Acceleration plot on the left and the
+Speed plot on the right. These are captures of that screen for the same Standard curve, with only the toggles
+changed.
 
-![Limo toggle effects on the Standard curve](toggle_curves_compare.png)
+**Limo Mode only (bump): Sharpest change 2.6 m/s³, 7.5 s**
 
-| Toggle state | Peak jerk (m/s³) | Accel at 0.5 s (m/s²) | Accel at 1.0 s (m/s²) | Speed at 5 s (km/h) | Time to 97% of 50 km/h | Limo Curve "Sharpest change" |
-|---|---:|---:|---:|---:|---:|---:|
-| Limo only (bump) | 2.62 | 1.07 | 1.90 | 32.57 | 7.45 s | 2.6 m/s³ |
-| + Limo Sine Easing | 2.23 | 0.42 | 1.48 | 30.60 | 7.75 s | 2.2 m/s³ |
-| + Limo Jerk Cap | 1.60 | 0.40 | 1.20 | 29.87 | 8.35 s | 1.6 m/s³ |
-| Sine Easing + Jerk Cap | same as Jerk Cap | | | | | |
+![Limo Curve editor with toggles off (bump)](ui_limo_curve_bump_crop.png)
 
-What changes:
+**Limo Sine Easing on: Sharpest change 2.2 m/s³, 7.8 s**
 
-- **Both toggles off (bump):** the default kernel front-loads the ramp. Jerk peaks at 2.62 m/s³ after about
-  0.25 s, and acceleration is already 1.07 m/s² at 0.5 s.
-- **Limo Sine Easing on:** the kernel becomes a half-sine, so the acceleration ramp is symmetric ease-in/ease-out.
-  Peak jerk falls to 2.23 m/s³ and moves to about 0.75 s; acceleration at 0.5 s is only 0.42 m/s² and target
-  arrival moves out by 0.3 s in the preview.
-- **Limo Jerk Cap on:** a rate limit caps jerk at 1.60 m/s³ at low speed (stock `J_CRUISE`) and a 0.4 s half-sine
-  window rounds the corners. Peak jerk is 1.60 m/s³, acceleration is 1.20 m/s² at 1.0 s, and a full-strength ramp
-  takes about 1.65 s; target arrival moves out by another 0.6 s. The Ease-off setting still lowers the rate for
-  slower curves.
-- **Both on:** Jerk Cap takes precedence, so the curve is identical to Jerk Cap alone.
+![Limo Curve editor with Limo Sine Easing on](ui_limo_curve_sine_crop.png)
 
-The Limo Curve screen recomputes its preview for the same combination. Its "Sharpest change" readout matches the
-table: [both toggles off](ui_limo_curve_bump.png) shows 2.6 m/s³, [Sine Easing on](ui_limo_curve_sine.png) shows
-2.2 m/s³, and [Jerk Cap on](ui_limo_curve.png) shows 1.6 m/s³. "Strongest push" stays 2.00 m/s² in all three.
+**Limo Jerk Cap on: Sharpest change 1.6 m/s³, 8.3 s**
+
+![Limo Curve editor with Limo Jerk Cap on](ui_limo_curve_jerk_crop.png)
+
+With both toggles off, the default bump kernel front-loads the acceleration curve. Limo Sine Easing makes the
+curve a symmetric ease-in/ease-out ramp, lowering the jerk peak shown under "Sharpest change". Limo Jerk Cap
+replaces that with a 1.6 m/s³ ceiling at low speed plus rounded shoulders, so the ramp is slower and the target
+arrival moves out further; the Ease-off slider still bounds it for slower curves. With both toggles enabled the
+editor shows the same plots as Limo Jerk Cap alone, because Jerk Cap takes precedence. "Strongest push" is
+2.00 m/s² in every capture. Full-screen captures are in `ui_limo_curve_bump.png`, `ui_limo_curve_sine.png`, and
+`ui_limo_curve.png`.
 
 ## What Limo mode does
 
