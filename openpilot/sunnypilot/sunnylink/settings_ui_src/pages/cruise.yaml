@@ -36,6 +36,12 @@ sections:
     description: "Eases acceleration and braking in and out with a smooth curve, then holds full acceleration until close to the set speed. With Smart Cruise Control Map and Speed Limit Assist, starts slowing down earlier for curves and lower speed limits on the map, not harder. Firm braking for a lead or by the driving model, turns slowed by Smart Cruise Control Vision, and crawling speeds aren't smoothed. Limo Curve on the device sets how it accelerates, for each Driving Personality."
     enablement:
     - $ref: '#/macros/longitudinal'
+  - key: LimoSineEasing
+    widget: toggle
+    title: Limo Sine Easing
+    description: "Ease Limo's acceleration and cruise ramps with an easeInOutSine curve (half-sine jerk), instead of the default ease."
+    enablement:
+    - $ref: '#/macros/longitudinal'
   - key: StopDistance
     widget: option
     title: Gap in Stopped Traffic

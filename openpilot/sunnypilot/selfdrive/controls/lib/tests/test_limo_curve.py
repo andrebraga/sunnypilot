@@ -164,9 +164,10 @@ class TestLimoCurve(OpenpilotTestCase):
 
   @parameterized.expand(CURVES)
   def test_preview(self, curve):
-    speed, accel = preview(curve, 13.9, 30.0)
-    assert len(speed) == len(accel) == 601 and np.isfinite(speed).all()
-    assert accel.max() <= curve.strength + 1e-6 and speed.max() < 14.2
+    for sine in (False, True):
+      speed, accel = preview(curve, 13.9, 30.0, sine_easing=sine)
+      assert len(speed) == len(accel) == 601 and np.isfinite(speed).all()
+      assert accel.max() <= curve.strength + 1e-6 and speed.max() < 14.2
 
   def test_anticipation_only_adds_braking(self):
     rng = np.random.default_rng(2)

@@ -11,8 +11,8 @@ import raylib_nb as rl
 
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise_sub_layouts.limo_curve_plot import LimoCurvePlot
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, PARAM, PERSONALITIES, RANGES, LimoCurve, curves_from_param, \
-  curves_to_param
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, PARAM, PERSONALITIES, RANGES, SINE_PARAM, LimoCurve, \
+  curves_from_param, curves_to_param
 from openpilot.system.ui.lib.application import MousePos
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets.list_view import ButtonSP, MultipleButtonActionSP
@@ -43,7 +43,7 @@ class LimoCurveSettingsLayout(Widget):
                                                            270, callback=self._on_personality))
     self._reset_button = self._child(ButtonSP(lambda: tr("Undo") if self._before_reset is not None else tr("Reset"), self._on_reset,
                                               button_style=ButtonStyle.NORMAL, border_radius=20, font_size=44))
-    self._plot = self._child(LimoCurvePlot(lambda: self.curve, lambda: DEFAULTS[self.name], lambda: ui_state.is_metric))
+    self._plot = self._child(LimoCurvePlot(lambda: self.curve, lambda: DEFAULTS[self.name], lambda: ui_state.is_metric, lambda: ui_state.params.get_bool(SINE_PARAM)))
 
     def slider(key: str, title: Callable[[], str], label: Callable[[float], str], hints: tuple[str, str]) -> SliderStepper:
       r = RANGES[key]

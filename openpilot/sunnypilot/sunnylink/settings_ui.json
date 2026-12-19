@@ -632,6 +632,19 @@
               ]
             },
             {
+              "key": "LimoSineEasing",
+              "widget": "toggle",
+              "title": "Limo Sine Easing",
+              "description": "Ease Limo's acceleration and cruise ramps with an easeInOutSine curve (half-sine jerk), instead of the default ease.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "StopDistance",
               "widget": "option",
               "title": "Gap in Stopped Traffic",

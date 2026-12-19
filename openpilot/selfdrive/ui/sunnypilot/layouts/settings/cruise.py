@@ -80,6 +80,12 @@ class CruiseLayout(Widget):
                      "Limo Curve sets how it accelerates, for each Driving Personality."),
       param="LimoMode")
 
+    self.limo_sine_toggle = toggle_item_sp(
+      title=tr("Limo Sine Easing"),
+      description=tr("Ease Limo's acceleration and cruise ramps with an easeInOutSine curve (half-sine jerk), " +
+                     "instead of the default ease."),
+      param="LimoSineEasing")
+
     self.limo_curve_button = simple_button_item_sp(
       button_text=lambda: tr("Limo Curve"),
       button_width=800,
@@ -124,6 +130,7 @@ class CruiseLayout(Widget):
       self.scc_v_toggle,
       self.scc_m_toggle,
       self.limo_mode_toggle,
+      self.limo_sine_toggle,
       self.limo_curve_button,
       self.stop_distance_item,
       self.custom_acc_toggle,
@@ -188,6 +195,7 @@ class CruiseLayout(Widget):
           self.icbm_toggle.show_description(True)
 
       self.limo_mode_toggle.action_item.set_enabled(has_long)
+      self.limo_sine_toggle.action_item.set_enabled(has_long)
       self.limo_curve_button.action_item.set_enabled(has_long)
       self.stop_distance_item.action_item.set_enabled(has_long)
 
@@ -207,6 +215,7 @@ class CruiseLayout(Widget):
       has_icbm = has_long = False
       self.icbm_toggle.action_item.set_enabled(False)
       self.limo_mode_toggle.action_item.set_enabled(False)
+      self.limo_sine_toggle.action_item.set_enabled(False)
       self.limo_curve_button.action_item.set_enabled(False)
       self.stop_distance_item.action_item.set_enabled(False)
       self.icbm_toggle.set_description(tr(ONROAD_ONLY_DESCRIPTION))

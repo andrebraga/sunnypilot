@@ -15,8 +15,8 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import PARAM as CURVES_PARAM, DEFAULTS, RANGES, LimoCurve, curves_from_param, \
-  ease_kernel, get_curve
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import PARAM as CURVES_PARAM, SINE_PARAM, DEFAULTS, RANGES, LimoCurve, curves_from_param, \
+  ease_in_out_sine_kernel, ease_kernel, get_curve
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 
@@ -142,12 +142,12 @@ class LimoMode:
 
     self.curves = dict(DEFAULTS)
     self.curve = get_curve(self.curves)
+    self.sine_easing = False
     self.cruise = Window(RANGES["ease"].max, dt)
     self.rise = Window(2.0 * (RANGES["build"].max - RANGES["build"].min), dt)
     self.cruise_own = np.zeros_like(self.cruise.history)  # the braking cruise wanted for itself, for each of its inputs
-    self.set_curve_kernels()
     self.blend = Window(BLEND_TIME, dt)
-    self.blend.set_kernel(ease_kernel(BLEND_TIME, BLEND_ONSET, dt))
+    self.set_curve_kernels()
     self.lookahead = self.blend.delay + LEAD_LOOKAHEAD  # how much further ahead to read the lead and model plans
     self.n_delay = int(round(self.actuator_delay / dt))
     self.outputs = np.zeros(max(self.n_delay, 1))  # newest first
@@ -164,12 +164,24 @@ class LimoMode:
     if self.frame % int(PARAMS_UPDATE_PERIOD / self.dt) == 0:
       self.enabled = self.openpilot_longitudinal and self.params.get_bool("LimoMode")
       self.curves = curves_from_param(self.params.get(CURVES_PARAM))
+      sine_easing = self.params.get_bool(SINE_PARAM)
+      if sine_easing != self.sine_easing:
+        self.sine_easing = sine_easing
+        self.set_curve_kernels()
 
   def set_curve_kernels(self) -> None:
     self.ease_time = self.curve.ease_time
-    self.cruise.set_kernel(ease_kernel(self.ease_time, self.curve.build, self.dt))
     length = 2.0 * (self.curve.build - RANGES["build"].min)
-    self.rise.set_kernel(ease_kernel(length, length / 2.0, self.dt) if length > 2.0 * self.dt else np.ones(1))
+    rise_length = length if length > 2.0 * self.dt else None
+    if self.sine_easing:
+      self.cruise.set_kernel(ease_in_out_sine_kernel(self.ease_time, self.dt))
+      self.rise.set_kernel(ease_in_out_sine_kernel(rise_length, self.dt) if rise_length is not None else np.ones(1))
+      self.blend.set_kernel(ease_in_out_sine_kernel(BLEND_TIME, self.dt))
+    else:
+      self.cruise.set_kernel(ease_kernel(self.ease_time, self.curve.build, self.dt))
+      self.rise.set_kernel(ease_kernel(rise_length, rise_length / 2.0, self.dt) if rise_length is not None else np.ones(1))
+      self.blend.set_kernel(ease_kernel(BLEND_TIME, BLEND_ONSET, self.dt))
+    self.lookahead = self.blend.delay + LEAD_LOOKAHEAD
 
   def limit_rise(self, accel: float) -> float:
     """Limits how much and how quickly the car accelerates. It only ever takes away from positive targets"""
@@ -330,9 +342,10 @@ class LimoMode:
     return output, a_cruise
 
 
-def preview(curve: LimoCurve, v_target: float, duration: float) -> tuple[np.ndarray, np.ndarray]:
+def preview(curve: LimoCurve, v_target: float, duration: float, sine_easing: bool = False) -> tuple[np.ndarray, np.ndarray]:
   """Speed and acceleration of an ideal car from a stop to v_target on an open road, every DT_MDL. It runs in the UI, keep it quick"""
   limo = LimoMode(SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.0))
+  limo.sine_easing = sine_easing
   limo.curves = dict.fromkeys(limo.curves, curve)
   limo.curve = curve
   limo.set_curve_kernels()

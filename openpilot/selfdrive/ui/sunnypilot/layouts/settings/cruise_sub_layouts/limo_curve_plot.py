@@ -14,7 +14,7 @@ import raylib_nb as rl
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import LimoCurve
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import LimoCurve, SINE_PARAM
 from openpilot.sunnypilot.selfdrive.controls.lib.limo_mode import preview
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -60,10 +60,10 @@ class Morph:
 
 class Launch:
   """What a curve does to a launch on an open road"""
-  def __init__(self, curve: LimoCurve, v_target: float):
+  def __init__(self, curve: LimoCurve, v_target: float, sine_easing: bool = False):
     self.curve = curve
     self.v_target = v_target
-    self.speed, self.accel = preview(curve, v_target, DURATION)
+    self.speed, self.accel = preview(curve, v_target, DURATION, sine_easing)
     self.t = np.arange(len(self.speed)) * DT_MDL
     there = np.flatnonzero(self.speed > 0.97 * v_target)
     self.time = float(self.t[there[0]]) if len(there) else DURATION
@@ -78,10 +78,10 @@ class LaunchWorker:
     self._lock = threading.Lock()
     self._wanted: tuple[LimoCurve, float] | None = None
     self._running = False
-    self._cache: dict[tuple[LimoCurve, float], Launch] = {}
+    self._cache: dict[tuple[LimoCurve, float, bool], Launch] = {}
 
-  def get(self, curve: LimoCurve, v_target: float) -> Launch | None:
-    key = (curve, v_target)
+  def get(self, curve: LimoCurve, v_target: float, sine_easing: bool = False) -> Launch | None:
+    key = (curve, v_target, sine_easing)
     with self._lock:
       if key in self._cache:
         return self._cache[key]
@@ -113,9 +113,11 @@ class LaunchWorker:
 
 class LimoCurvePlot(Widget):
   """The acceleration and the speed of a launch, with the edited curve and the default one"""
-  def __init__(self, curve: Callable[[], LimoCurve], default: Callable[[], LimoCurve], is_metric: Callable[[], bool]):
+  def __init__(self, curve: Callable[[], LimoCurve], default: Callable[[], LimoCurve], is_metric: Callable[[], bool],
+               sine_easing: Callable[[], bool] = lambda: False):
     super().__init__()
     self._curve, self._default, self._is_metric = curve, default, is_metric
+    self._sine_easing = sine_easing
     self._curves = LaunchWorker()
     self._defaults = LaunchWorker()
     self._launch: Launch | None = None
@@ -132,8 +134,9 @@ class LimoCurvePlot(Widget):
     super()._update_state()
     v_target = V_TARGET if self._is_metric() else V_TARGET_MPH
     # keep showing the last one until it's there
-    self._launch = self._curves.get(self._curve(), v_target) or self._launch
-    self._reference = self._defaults.get(self._default(), v_target) or self._reference
+    sine_easing = self._sine_easing()
+    self._launch = self._curves.get(self._curve(), v_target, sine_easing) or self._launch
+    self._reference = self._defaults.get(self._default(), v_target, sine_easing) or self._reference
     launches = [launch for launch in (self._launch, self._reference) if launch is not None]
     if launches:
       self._t_max = min(max(T_MIN, 5.0 * math.ceil((max(launch.time for launch in launches) + 1.0) / 5.0)), DURATION)

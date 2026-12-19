@@ -13,6 +13,7 @@ from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MAX
 
 PARAM = "LimoModeCurves"
+SINE_PARAM = "LimoSineEasing"
 Personality = log.LongitudinalPersonality
 PERSONALITIES = ("aggressive", "standard", "relaxed")  # as numbered in LongitudinalPersonality
 
@@ -115,4 +116,15 @@ def ease_kernel(length: float, onset: float, dt: float) -> np.ndarray:
   x = (np.arange(int(np.ceil(length / dt - 1e-9))) + 0.5) * dt / length
   x = np.minimum(x, 1.0 - 1e-6) ** (np.log(0.5) / np.log(onset / length))
   kernel = np.exp(-1.0 / (4.0 * x * (1.0 - x)))
+  return kernel / kernel.sum()
+
+
+def ease_in_out_sine_kernel(length: float, dt: float) -> np.ndarray:
+  """
+  Unit area half-sine bump. A step through a window with this kernel is the easeInOutSine ramp
+  (1 - cos(pi t / length)) / 2, symmetric, so its jerk is a half-sine.
+  """
+  n = max(int(np.ceil(length / dt - 1e-9)), 1)
+  x = (np.arange(n) + 0.5) / n
+  kernel = np.sin(np.pi * x)
   return kernel / kernel.sum()

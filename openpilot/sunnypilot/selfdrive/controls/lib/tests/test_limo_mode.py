@@ -15,7 +15,7 @@ from openpilot.common.parameterized import parameterized
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, ease_kernel
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, SINE_PARAM, ease_in_out_sine_kernel, ease_kernel
 from openpilot.sunnypilot.selfdrive.controls.lib.limo_mode import LimoMode, BLEND_ONSET, BLEND_TIME, CRUISE_DECEL, CRUISE_HEADROOM, \
   DISTURBANCE_MAX, VISION_TIME, smoothstep
 
@@ -67,6 +67,36 @@ class TestLimoMode(OpenpilotTestCase):
     # front loaded, and it fades in and out
     assert kernel @ np.arange(len(kernel)) * DT_MDL < 0.45 * length
     assert kernel[-1] < 0.2 * kernel.max()
+
+  @parameterized.expand([(0.8,), (1.4,), (4.0,)])
+  def test_sine_ease_kernel_is_ease_in_out_sine(self, length):
+    kernel = ease_in_out_sine_kernel(length, DT_MDL)
+    assert len(kernel) == round(length / DT_MDL)
+    assert abs(kernel.sum() - 1.0) < 1e-9 and (kernel > 0.0).all()
+    assert np.abs(kernel - kernel[::-1]).max() < 1e-12  # symmetric, like easeInOutSine
+    window = LimoMode(SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.0)).cruise
+    window.set_kernel(kernel)
+    window.reset(0.0)
+    out = np.array([window.update(1.0) for _ in range(len(kernel))])
+    t = np.arange(1, len(kernel) + 1) / len(kernel)
+    assert np.abs(out - (1.0 - np.cos(np.pi * t)) / 2.0).max() < 1e-6
+
+  def test_sine_easing_param_switches_kernels(self):
+    params = Params()
+    params.put_bool(SINE_PARAM, False, block=True)
+    limo = make_limo()
+    limo.frame = -1
+    limo.update_params()
+    assert not limo.sine_easing
+    before = limo.cruise.kernel.copy()
+    params.put_bool(SINE_PARAM, True, block=True)
+    limo.frame = -1
+    limo.update_params()
+    assert limo.sine_easing
+    assert np.abs(limo.cruise.kernel - before).max() > 0.0
+    assert np.abs(limo.blend.kernel - ease_in_out_sine_kernel(BLEND_TIME, DT_MDL)).max() < 1e-12
+    assert limo.lookahead > limo.blend.delay
+    params.remove(SINE_PARAM)
 
   def test_window_keeps_the_sum(self):
     limo = make_limo()
