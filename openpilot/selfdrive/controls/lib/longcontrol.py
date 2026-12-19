@@ -1,6 +1,6 @@
 import numpy as np
 from opendbc.car.structs import car
-from openpilot.common.realtime import DT_CTRL
+from openpilot.common.realtime import DT_CTRL, DT_MDL
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -8,6 +8,11 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
+
+# Limo's plan is made at the model rate and held between updates. Reconstruct it linearly over the control period so
+# the command isn't a 20 Hz staircase. Changes faster than any Limo curve can make are braking or a release, and are
+# applied at once instead of delayed
+LIMO_TARGET_JERK = 5.0  # m/s^3, above the fastest planned ramp of all the Limo curves
 
 # Chauffeur stop (Limo mode): let the brakes go as the car comes to rest, like i-PEDAL does, and only tighten them for
 # the hold once it stands. Braking that rises into the halt is what makes the body bob back after it
@@ -57,6 +62,37 @@ def long_control_state_trans(CP_SP, active, long_control_state,
 
   return long_control_state
 
+class LimoTargetSmoother:
+  """Upsamples Limo's 20 Hz plan target to the 100 Hz control period, without delaying firm braking"""
+  FRAMES = int(round(DT_MDL / DT_CTRL))
+
+  def __init__(self):
+    self.last_target = 0.0
+    self.from_target = 0.0
+    self.to_target = 0.0
+    self.value = 0.0
+    self.frame = self.FRAMES
+
+  def reset(self, a_target: float) -> None:
+    self.last_target = self.from_target = self.to_target = self.value = a_target
+    self.frame = self.FRAMES
+
+  def update(self, a_target: float) -> float:
+    if a_target != self.last_target:
+      if abs(a_target - self.last_target) > LIMO_TARGET_JERK * DT_MDL:
+        self.reset(a_target)
+        return a_target
+      self.from_target = self.value
+      self.to_target = a_target
+      self.last_target = a_target
+      self.frame = 0
+
+    if self.frame < self.FRAMES:
+      self.frame += 1
+      self.value = self.from_target + (self.to_target - self.from_target) * (self.frame / self.FRAMES)
+    return self.value
+
+
 class LongControl:
   def __init__(self, CP, CP_SP):
     self.CP = CP
@@ -65,6 +101,7 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    self.limo_target = LimoTargetSmoother()
     self.soft_stop_frames = 0
     self.soft_standstill_frames = 0
     self.soft_stop_v = 0.0
@@ -76,10 +113,11 @@ class LongControl:
   def reset(self):
     self.pid.reset()
 
-  def update(self, active, CS, a_target, should_stop, accel_limits, soft_stop=False):
+  def update(self, active, CS, a_target, should_stop, accel_limits, soft_stop=False, limo_active=False):
     """Update longitudinal control. This updates the state machine and runs a PID loop
 
     soft_stop: the chauffeur stop may be used (Limo mode on, no FCW)
+    limo_active: the plan target is Limo's smoothed target, which is upsampled from its 20 Hz rate
     """
     self.pid.neg_limit = accel_limits[0]
     self.pid.pos_limit = accel_limits[1]
@@ -102,6 +140,11 @@ class LongControl:
 
     if self.long_control_state != LongCtrlState.pid:
       self.breakaway_floor = self.breakaway_asked = 0.0
+
+    if self.long_control_state == LongCtrlState.pid and limo_active:
+      a_target = self.limo_target.update(a_target)
+    else:
+      self.limo_target.reset(a_target)
 
     if self.long_control_state == LongCtrlState.off:
       self.reset()
