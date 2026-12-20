@@ -34,9 +34,11 @@ class DrivingLayoutMici(NavScroller):
                                       description="Eases acceleration and braking in and out, and slows down earlier for map curves and speed limits.\n" +
                                                   "Firm braking isn't smoothed.")
     self._limo_sine = BigParamControl("limo sine easing", "LimoSineEasing",
-                                      description="Ease Limo's acceleration and cruise ramps with easeInOutSine (half-sine jerk).")
+                                      description="Ease Limo's acceleration and cruise ramps with easeInOutSine (half-sine jerk), " +
+                                                  "independently of Limo Jerk Cap.")
     self._limo_jerk_cap = BigParamControl("limo jerk cap", "LimoJerkCap",
-                                         description="Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling.")
+                                         description="Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling " +
+                                                     "while keeping the curve's shape.")
 
     self._scroller.add_widgets([
       radar_tracks,

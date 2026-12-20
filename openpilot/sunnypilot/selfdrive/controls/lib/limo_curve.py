@@ -17,7 +17,6 @@ SINE_PARAM = "LimoSineEasing"
 JERK_CAP_PARAM = "LimoJerkCap"
 JERK_CAP_BP = [0., 10.0, 25., 40.]  # m/s
 JERK_CAP_VALS = [1.6, 1.2, 0.8, 0.6]  # m/s^3, stock J_CRUISE's comfort ceiling by speed
-JERK_SMOOTH = 0.4  # s, window that rounds off the corners of a jerk-capped ramp
 Personality = log.LongitudinalPersonality
 PERSONALITIES = ("aggressive", "standard", "relaxed")  # as numbered in LongitudinalPersonality
 

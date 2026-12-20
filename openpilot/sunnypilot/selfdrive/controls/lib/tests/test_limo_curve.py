@@ -171,6 +171,20 @@ class TestLimoCurve(OpenpilotTestCase):
       if jerk_cap:
         assert np.abs(np.diff(accel)).max() / DT_MDL <= max(JERK_CAP_VALS) * 1.0001
 
+  def test_preview_composes_sine_easing_and_jerk_cap(self):
+    curve = DEFAULTS["standard"]
+    _, sine = preview(curve, 13.9, 30.0, sine_easing=True, jerk_cap=False)
+    _, bump_cap = preview(curve, 13.9, 30.0, sine_easing=False, jerk_cap=True)
+    _, sine_cap = preview(curve, 13.9, 30.0, sine_easing=True, jerk_cap=True)
+    for accel in (bump_cap, sine_cap):
+      assert np.abs(np.diff(accel)).max() / DT_MDL <= max(JERK_CAP_VALS) * 1.0001
+    # Sine Easing still shapes the capped ramp: a gentler start, closer to the sine curve than to the bump curve
+    assert sine_cap[10] < bump_cap[10] - 0.05
+    assert abs(sine_cap[10] - sine[10]) < abs(sine_cap[10] - bump_cap[10])
+    assert np.abs(sine_cap - bump_cap).max() > 0.1
+    # The cap bounds the top of the sine ramp without removing its early shape
+    assert abs(sine_cap[20] - sine[20]) > 0.2 and sine_cap[20] <= sine[20]
+
   def test_anticipation_only_adds_braking(self):
     rng = np.random.default_rng(2)
     limo = make_curved(LimoCurve(1.2, 1.0, 2.4, 1.0))

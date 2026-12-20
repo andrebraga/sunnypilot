@@ -635,7 +635,7 @@
               "key": "LimoSineEasing",
               "widget": "toggle",
               "title": "Limo Sine Easing",
-              "description": "Ease Limo's acceleration and cruise ramps with an easeInOutSine curve (half-sine jerk), instead of the default ease.",
+              "description": "Ease Limo's acceleration and cruise ramps with an easeInOutSine curve (half-sine jerk), instead of the default ease. Sets the shape independently of Limo Jerk Cap.",
               "enablement": [
                 {
                   "type": "capability",
@@ -648,7 +648,7 @@
               "key": "LimoJerkCap",
               "widget": "toggle",
               "title": "Limo Jerk Cap",
-              "description": "Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (1.6 to 0.6 m/s\u00b3) with smooth jerk transitions.",
+              "description": "Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (1.6 to 0.6 m/s\u00b3) with smooth jerk transitions, without replacing the curve's shape. Combines with Limo Sine Easing.",
               "enablement": [
                 {
                   "type": "capability",

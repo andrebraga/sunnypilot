@@ -15,10 +15,10 @@ from openpilot.common.parameterized import parameterized
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, JERK_CAP_BP, JERK_CAP_PARAM, JERK_CAP_VALS, JERK_SMOOTH, SINE_PARAM, \
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import DEFAULTS, JERK_CAP_BP, JERK_CAP_PARAM, JERK_CAP_VALS, SINE_PARAM, \
   ease_in_out_sine_kernel, ease_kernel, jerk_cap
 from openpilot.sunnypilot.selfdrive.controls.lib.limo_mode import LimoMode, BLEND_ONSET, BLEND_TIME, CRUISE_DECEL, CRUISE_HEADROOM, \
-  DISTURBANCE_MAX, VISION_TIME, smoothstep
+  DISTURBANCE_MAX, JERK_SOFT_BAND, VISION_TIME, smoothstep
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 Personality = log.LongitudinalPersonality
@@ -90,13 +90,13 @@ class TestLimoMode(OpenpilotTestCase):
     limo.jerk_cap = True
     limo.set_curve_kernels()
     strength = limo.curve.strength
-    cap = min(jerk_cap(0.0), strength / max(limo.curve.ease_time - JERK_SMOOTH, DT_MDL))
+    cap = jerk_cap(0.0)
     limo.reset(0.0)
     limo.v_ego = 0.0
     out = np.array([limo.cruise_accel(strength, ACCEL_MAX) for _ in range(int(4.0 / DT_MDL))])
     jerk = np.diff(np.r_[0.0, out]) / DT_MDL
     assert np.abs(jerk).max() <= cap * 1.0001
-    assert abs(jerk[0]) < 0.35 * cap and abs(jerk[-1]) < 0.05 * cap  # the short window rounds the corners
+    assert abs(jerk[0]) < 0.35 * cap and abs(jerk[-1]) < 0.05 * cap  # smooth entry and exit, no snap corner
     assert abs(out[-1] - strength) < 1e-3 * strength
 
   def test_jerk_cap_follows_stock_speed_profile(self):
@@ -112,20 +112,27 @@ class TestLimoMode(OpenpilotTestCase):
       jerk = np.abs(np.diff(np.r_[0.0, out]) / DT_MDL).max()
       assert 0.99 * jerk_cap(speed) < jerk <= jerk_cap(speed) * 1.0001
 
-  def test_jerk_cap_respects_curve_ease(self):
+  def test_jerk_cap_leaves_a_soft_curve_untouched(self):
     limo = make_limo()
     limo.curve = DEFAULTS["relaxed"]  # its ease time is slower than the comfort cap
-    limo.jerk_cap = True
+    limo.sine_easing = True
     limo.set_curve_kernels()
     limo.reset(0.0)
-    limo.v_ego = 0.0
-    out = np.array([limo.cruise_accel(limo.curve.strength, ACCEL_MAX) for _ in range(int(4.0 / DT_MDL))])
+    limo.v_ego = 0.6
+    uncapped = np.array([limo.cruise_accel(limo.curve.strength, ACCEL_MAX) for _ in range(int(5.0 / DT_MDL))])
+    limo.jerk_cap = True
+    limo.reset(0.0)
+    limo.v_ego = 0.6
+    out = np.array([limo.cruise_accel(limo.curve.strength, ACCEL_MAX) for _ in range(int(5.0 / DT_MDL))])
+    expected = limo.curve.strength * np.pi / (2.0 * limo.curve.ease_time)
+    assert expected < jerk_cap(0.6)
     jerk = np.abs(np.diff(np.r_[0.0, out]) / DT_MDL).max()
-    expected = limo.curve.strength / (limo.curve.ease_time - JERK_SMOOTH)
-    assert expected < jerk_cap(0.0)
-    assert 0.99 * expected < jerk <= expected * 1.0001
+    assert 0.99 * expected < jerk < 1.05 * expected
+    # the cap isn't needed here, so it must not reshape the ramp
+    assert np.abs(out - uncapped).max() < 0.05
+    assert abs(out[-1] - limo.curve.strength) < 1e-3 * limo.curve.strength
 
-  def test_jerk_cap_param_switches_kernels(self):
+  def test_jerk_cap_param_does_not_change_the_shape(self):
     params = Params()
     params.put_bool(SINE_PARAM, False, block=True)
     params.put_bool(JERK_CAP_PARAM, False, block=True)
@@ -137,12 +144,22 @@ class TestLimoMode(OpenpilotTestCase):
     limo.frame = -1
     limo.update_params()
     assert limo.jerk_cap
-    assert np.abs(limo.cruise.kernel - before).max() > 0.0
-    kernel = ease_in_out_sine_kernel(JERK_SMOOTH, DT_MDL)
+    assert np.abs(limo.cruise.kernel - before).max() < 1e-12
+    # with Sine Easing on, the same shaped kernel is used with or without the cap
+    params.put_bool(SINE_PARAM, True, block=True)
+    limo.frame = -1
+    limo.update_params()
+    sine_kernel = limo.cruise.kernel.copy()
+    params.put_bool(JERK_CAP_PARAM, False, block=True)
+    limo.frame = -1
+    limo.update_params()
+    assert not limo.jerk_cap
+    assert np.abs(limo.cruise.kernel - sine_kernel).max() < 1e-12
+    kernel = ease_in_out_sine_kernel(limo.ease_time, DT_MDL)
     assert np.abs(limo.cruise.kernel[:len(kernel)] - kernel).max() < 1e-12
     assert np.abs(limo.blend.kernel - ease_in_out_sine_kernel(BLEND_TIME, DT_MDL)).max() < 1e-12
-    assert limo.ease_time == limo.curve.ease_time
     params.remove(JERK_CAP_PARAM)
+    params.remove(SINE_PARAM)
 
   def test_sine_easing_param_switches_kernels(self):
     params = Params()
@@ -160,6 +177,33 @@ class TestLimoMode(OpenpilotTestCase):
     assert np.abs(limo.blend.kernel - ease_in_out_sine_kernel(BLEND_TIME, DT_MDL)).max() < 1e-12
     assert limo.lookahead > limo.blend.delay
     params.remove(SINE_PARAM)
+
+  @parameterized.expand([(False,), (True,)])
+  def test_sine_easing_and_jerk_cap_compose(self, sine):
+    limo = make_limo()
+    limo.sine_easing = sine
+    limo.jerk_cap = True
+    limo.set_curve_kernels()
+    limo.reset(0.0)
+    limo.v_ego = 0.0
+    out = np.array([limo.cruise_accel(limo.curve.strength, ACCEL_MAX) for _ in range(int(4.0 / DT_MDL))])
+    jerk = np.diff(np.r_[0.0, out]) / DT_MDL
+    snap = np.diff(jerk) / DT_MDL
+    # cap and smoothness together
+    assert np.abs(jerk).max() <= jerk_cap(0.0) * 1.0001
+    assert np.abs(snap).max() < 0.65 * np.abs(jerk).max() / DT_MDL
+    # the cap engages smoothly and releases smoothly, never a step in jerk
+    over = np.abs(jerk) > JERK_SOFT_BAND * jerk_cap(0.0)
+    assert over.any()
+    assert abs(jerk[over][0]) < np.abs(jerk).max() and abs(jerk[over][-1]) < np.abs(jerk).max()
+
+  def test_soft_jerk_is_continuous_and_ceiling_bounded(self):
+    rate = 1.6
+    cmds = np.linspace(-3 * rate, 3 * rate, 6001)
+    out = np.array([LimoMode._soft_jerk(float(c), rate) for c in cmds])
+    assert np.abs(out).max() <= rate + 1e-12
+    assert np.abs(np.diff(out)).max() < 0.01  # no jumps, including where the ceiling is reached
+    assert (out[np.abs(cmds) <= JERK_SOFT_BAND * rate] == cmds[np.abs(cmds) <= JERK_SOFT_BAND * rate]).all()
 
   def test_window_keeps_the_sum(self):
     limo = make_limo()

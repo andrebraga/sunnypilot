@@ -15,7 +15,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
-from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import PARAM as CURVES_PARAM, SINE_PARAM, JERK_CAP_PARAM, JERK_SMOOTH, \
+from openpilot.sunnypilot.selfdrive.controls.lib.limo_curve import PARAM as CURVES_PARAM, SINE_PARAM, JERK_CAP_PARAM, \
   DEFAULTS, RANGES, LimoCurve, curves_from_param, ease_in_out_sine_kernel, ease_kernel, get_curve, jerk_cap
 
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
@@ -56,6 +56,14 @@ CREEP_DECEL = 0.4  # m/s^2
 DISTURBANCE_TAU = 1.5  # s
 DISTURBANCE_MAX = 0.4  # m/s^2
 DISTURBANCE_MIN_SPEED = 2.5  # m/s
+
+# Jerk cap: a feed-forward tracker follows the shaped cruise acceleration, and only saturates when its slope would
+# exceed the comfort ceiling. The soft band keeps jerk continuous where it reaches the ceiling, so there is no snap
+# corner when the cap engages or lets go.
+JERK_TRACK_GAIN = 2.0  # 1/s, how fast the tracker closes the gap to the shaped curve
+JERK_SOFT_BAND = 0.8  # fraction of the ceiling below which the jerk command passes through untouched
+JERK_SLEW_TIME = 0.3  # s, time to build from no jerk to the ceiling, so jerk itself never steps
+JERK_TAIL_TIME = 2.0  # s, longest decay to simulate after the shaped curve has gone to zero
 
 
 def clip(x: float, low: float, high: float) -> float:
@@ -147,7 +155,9 @@ class LimoMode:
     self.cruise = Window(RANGES["ease"].max, dt)
     self.rise = Window(2.0 * (RANGES["build"].max - RANGES["build"].min), dt)
     self.cruise_own = np.zeros_like(self.cruise.history)  # the braking cruise wanted for itself, for each of its inputs
-    self._cruise_prev = 0.0  # last input to the cruise window, what the jerk cap rate limits from
+    self._cap_raw = 0.0  # last shaped cruise acceleration, the feed-forward slope for the jerk tracker
+    self._cap_accel = 0.0  # last jerk-tracked cruise acceleration
+    self._cap_jerk = 0.0  # last applied jerk of the tracker
     self.blend = Window(BLEND_TIME, dt)
     self.set_curve_kernels()
     self.lookahead = self.blend.delay + LEAD_LOOKAHEAD  # how much further ahead to read the lead and model plans
@@ -176,22 +186,16 @@ class LimoMode:
   def set_curve_kernels(self) -> None:
     length = 2.0 * (self.curve.build - RANGES["build"].min)
     rise_length = length if length > 2.0 * self.dt else None
-    if self.jerk_cap:
-      # A short smooth window after the rate limit in cruise_accel: bounded jerk with rounded corners
-      self.ease_time = self.curve.ease_time
-      self.cruise.set_kernel(ease_in_out_sine_kernel(JERK_SMOOTH, self.dt))
+    # The shape comes from the curve and Sine Easing, independently of the jerk cap. The cap only bounds the slope.
+    self.ease_time = self.curve.ease_time
+    if self.sine_easing:
+      self.cruise.set_kernel(ease_in_out_sine_kernel(self.ease_time, self.dt))
       self.rise.set_kernel(ease_in_out_sine_kernel(rise_length, self.dt) if rise_length is not None else np.ones(1))
       self.blend.set_kernel(ease_in_out_sine_kernel(BLEND_TIME, self.dt))
     else:
-      self.ease_time = self.curve.ease_time
-      if self.sine_easing:
-        self.cruise.set_kernel(ease_in_out_sine_kernel(self.ease_time, self.dt))
-        self.rise.set_kernel(ease_in_out_sine_kernel(rise_length, self.dt) if rise_length is not None else np.ones(1))
-        self.blend.set_kernel(ease_in_out_sine_kernel(BLEND_TIME, self.dt))
-      else:
-        self.cruise.set_kernel(ease_kernel(self.ease_time, self.curve.build, self.dt))
-        self.rise.set_kernel(ease_kernel(rise_length, rise_length / 2.0, self.dt) if rise_length is not None else np.ones(1))
-        self.blend.set_kernel(ease_kernel(BLEND_TIME, BLEND_ONSET, self.dt))
+      self.cruise.set_kernel(ease_kernel(self.ease_time, self.curve.build, self.dt))
+      self.rise.set_kernel(ease_kernel(rise_length, rise_length / 2.0, self.dt) if rise_length is not None else np.ones(1))
+      self.blend.set_kernel(ease_kernel(BLEND_TIME, BLEND_ONSET, self.dt))
     self.lookahead = self.blend.delay + LEAD_LOOKAHEAD
 
   def limit_rise(self, accel: float) -> float:
@@ -205,7 +209,9 @@ class LimoMode:
       self.rise.reset(max(accel, 0.0))
     self.cruise.reset(accel)
     self.cruise_own[:] = min(accel, 0.0)
-    self._cruise_prev = accel
+    self._cap_raw = accel
+    self._cap_accel = accel
+    self._cap_jerk = 0.0
     self.blend.reset(accel)
     self.outputs[:] = accel
     self.a_plan = accel
@@ -233,16 +239,52 @@ class LimoMode:
   @property
   def committed_speed(self) -> float:
     """Speed after everything that's already on its way has happened"""
-    speed = self.v_ego + self._pending(self.cruise) + self._pending(self.blend) + self._pending_actuators
-    if self.jerk_cap:
-      # the rate-limited input can't drop to zero any sooner, the speed left in that ramp is on its way too
-      speed += self._cruise_prev * abs(self._cruise_prev) / (2.0 * self._jerk_rate())
-    return speed
+    pending = self._pending_stream(self.cruise)[0]
+    return self.v_ego + pending + self._pending(self.blend) + self._pending_actuators
 
   def _jerk_rate(self) -> float:
-    """Cap on the acceleration ramp: stock's speed-dependent comfort ceiling, and no faster than the curve's ease"""
-    ease = max(self.curve.ease_time - JERK_SMOOTH, self.dt)
-    return min(jerk_cap(self.v_ego), self.curve.strength / ease)
+    """Comfort ceiling on the acceleration slope: stock's speed-dependent profile"""
+    return jerk_cap(self.v_ego)
+
+  @staticmethod
+  def _soft_jerk(jerk_cmd: float, rate: float) -> float:
+    """Pass small commands, blend smoothly into the ceiling, and reach it with zero slope"""
+    x = abs(jerk_cmd) / rate
+    if x <= JERK_SOFT_BAND:
+      return jerk_cmd
+    q = min((x - JERK_SOFT_BAND) / (1.0 - JERK_SOFT_BAND), 1.0)
+    return float(np.copysign(rate * (JERK_SOFT_BAND + (1.0 - JERK_SOFT_BAND) * q * (1.0 - q + q * q)), jerk_cmd))
+
+  def _track_jerk(self, raw: float, raw_prev: float, out: float, jerk_prev: float, rate: float) -> tuple[float, float]:
+    """One step of the jerk-limited tracker following the shaped acceleration"""
+    raw_dot = (raw - raw_prev) / self.dt
+    jerk_cmd = self._soft_jerk(raw_dot + JERK_TRACK_GAIN * (raw_prev - out), rate)
+    # Smooth entry and exit: jerk itself changes no faster than it can build to the ceiling
+    slew = rate / JERK_SLEW_TIME * self.dt
+    jerk = jerk_prev + clip(jerk_cmd - jerk_prev, -slew, slew)
+    return out + jerk * self.dt, jerk
+
+  def _pending_stream(self, window: Window) -> tuple[float, float]:
+    """(pending acceleration, its time moment) for this window, through the jerk cap when it applies to cruise"""
+    if not self.jerk_cap or window is not self.cruise:
+      return self._pending(window), float((window.history + self.disturbance) @ window.pending_moment) * self.dt
+
+    h = window.history + self.disturbance
+    kernel = window.kernel
+    n = window.n
+    out, raw_prev, jerk, rate = self._cap_accel, self._cap_raw, self._cap_jerk, self._jerk_rate()
+    pending = moment = 0.0
+    k = 1
+    while k <= n or abs(out) > 1e-5:
+      raw = float(h[:n - k] @ kernel[k:]) if k <= n else 0.0
+      out, jerk = self._track_jerk(raw, raw_prev, out, jerk, rate)
+      raw_prev = raw
+      pending += out * self.dt
+      moment += k * self.dt * out * self.dt
+      k += 1
+      if k > n + int(round(JERK_TAIL_TIME / self.dt)):
+        break
+    return pending, moment
 
   @fail_safe(0.0)
   def approach_distance(self, v_target: float) -> float:
@@ -262,7 +304,8 @@ class LimoMode:
     distance -= dv * (t_end - self.cruise.delay - self.blend.delay - self.actuator_delay) - moment
     # the pending changes happen on their own schedule
     for window, delay in ((self.cruise, self.blend.delay + self.actuator_delay), (self.blend, self.actuator_delay)):
-      distance += self._pending(window) * (t_end - delay) - float((window.history + self.disturbance) @ window.pending_moment) * self.dt
+      pending, moment = self._pending_stream(window)
+      distance += pending * (t_end - delay) - moment
     distance += self._pending_actuators * (t_end - self.actuator_delay / 2.0)
     return max(distance, 0.0)
 
@@ -309,11 +352,15 @@ class LimoMode:
     last = self.cruise.value
     own = clip(target, last - TARGET_STEP, last + TARGET_STEP)
     value = clip(min(target, a_limit + CRUISE_HEADROOM), last - TARGET_STEP, last + TARGET_STEP)
+    raw = self.cruise.update(value)
     if self.jerk_cap:
-      rate = self._jerk_rate()
-      value = clip(value, self._cruise_prev - rate * self.dt, self._cruise_prev + rate * self.dt)
-    self._cruise_prev = value
-    output = self.cruise.update(value)
+      output, self._cap_jerk = self._track_jerk(raw, self._cap_raw, self._cap_accel, self._cap_jerk, self._jerk_rate())
+      output = min(output, self.curve.strength)
+    else:
+      output = raw
+      self._cap_jerk = 0.0
+    self._cap_raw = raw
+    self._cap_accel = output
     self.cruise_own[1:] = self.cruise_own[:-1]
     self.cruise_own[0] = min(own, 0.0)
     return output

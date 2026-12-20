@@ -13,8 +13,8 @@ The controls are exposed in the classic settings UI, the mici settings UI, and t
 
 ![Classic Cruise settings with Limo controls](ui_settings_cruise.png)
 
-The Limo section sits below Smart Cruise Control. In this capture Limo Mode and Limo Jerk Cap are on, Limo Sine
-Easing is off, and the Limo Curve button opens the per-personality curve editor. Tapping a row expands its
+The Limo section sits below Smart Cruise Control. In this capture Limo Mode, Limo Sine Easing, and Limo Jerk Cap
+are all on, and the Limo Curve button opens the per-personality curve editor. Tapping a row expands its
 description:
 
 ![Limo Jerk Cap description expanded](ui_settings_jerk_cap.png)
@@ -22,8 +22,8 @@ description:
 | Control | Parameter | Default | What it does |
 |---|---|---:|---|
 | **Limo Mode (Alpha)** | `LimoMode` | off | Master switch. Smooths cruise acceleration and braking with the selected curve, keeps lead/model braking immediate, and enables the related early map/speed-limit approach behavior. |
-| **Limo Sine Easing** | `LimoSineEasing` | off | Replaces Limo's default asymmetric bump kernel with a half-sine kernel. A step through the window becomes an easeInOutSine ramp; jerk is a half-sine. |
-| **Limo Jerk Cap** | `LimoJerkCap` | off | Rate-limits Limo's cruise ramp at stock cruise's speed-dependent comfort ceiling and rounds the corners with a short half-sine window. Takes precedence over Limo Sine Easing when both are on. |
+| **Limo Sine Easing** | `LimoSineEasing` | off | Replaces Limo's default asymmetric bump kernel with a half-sine kernel. A step through the window becomes an easeInOutSine ramp; jerk is a half-sine. Sets the shape independently of Limo Jerk Cap. |
+| **Limo Jerk Cap** | `LimoJerkCap` | off | Bounds the shaped acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (`1.6` to `0.6 m/s³`) with smooth jerk entry and exit. It follows the curve when already below the ceiling and keeps the selected shape; it combines with Limo Sine Easing rather than replacing it. |
 | **Limo Curve** | `LimoModeCurves` | per personality | Opens the curve editor for Aggressive, Standard, and Relaxed. |
 
 ### mici settings (comma four)
@@ -31,21 +31,21 @@ description:
 ![mici driving settings showing the Limo Jerk Cap card](ui_mici_limo.png)
 
 The mici driving page carries the same three toggles as horizontal cards. On this 536×240 display one card is
-visible at a time; the capture centers the new Limo Jerk Cap control.
+visible at a time; the capture centers the Limo Jerk Cap control.
 
 ### Limo Curve editor
 
-![Limo Curve editor, Standard personality, jerk cap preview](ui_limo_curve.png)
+![Limo Curve editor, Standard personality, Sine Easing and Jerk Cap on](ui_limo_curve.png)
 
 The curve editor sets four values per driving personality and redraws the preview immediately for the active
-shaping mode. The capture shows Standard with Limo Jerk Cap on (`0–50 km/h`, `8.3 s` to 97% of target,
-`2.00 m/s²` strongest push, `1.6 m/s³` sharpest change).
+shaping mode. The capture shows Standard with Limo Sine Easing and Limo Jerk Cap both on (`0–50 km/h`, `8.2 s` to
+97% of target, `2.00 m/s²` strongest push, `1.6 m/s³` sharpest change).
 
 | Slider | Range | Aggressive | Standard | Relaxed | Meaning |
 |---|---:|---:|---:|---:|---|
 | Strength | 0.6 – 2.0 m/s² | 2.0 | 2.0 | 1.2 | Maximum acceleration Limo asks for |
 | Build-up | 0.2 – 1.5 s | 0.2 | 0.2 | 1.0 | Time until the acceleration builds fastest |
-| Ease-off | 0.8 – 4.0 s | 1.0 | 1.4 | 2.4 | Time until a change is all the way through; also bounds ramp rate in jerk-cap mode |
+| Ease-off | 0.8 – 4.0 s | 1.0 | 1.4 | 2.4 | Time until a change is all the way through; shaped by the selected kernel |
 | Anticipation | 0 – 100% | 0 | 0 | 100% | Slows earlier and more gently for a predictable lead brake; increases lead-planner smoothness and following distance |
 
 Invalid or out-of-range stored curves fall back to the defaults or clamp to the ranges.
@@ -64,17 +64,30 @@ changed.
 
 ![Limo Curve editor with Limo Sine Easing on](ui_limo_curve_sine_crop.png)
 
-**Limo Jerk Cap on: Sharpest change 1.6 m/s³, 8.3 s**
+**Limo Jerk Cap on with bump: Sharpest change 1.6 m/s³, 8.2 s**
 
-![Limo Curve editor with Limo Jerk Cap on](ui_limo_curve_jerk_crop.png)
+![Limo Curve editor with Limo Jerk Cap on, bump shape](ui_limo_curve_cap_bump_crop.png)
+
+**Limo Sine Easing and Limo Jerk Cap both on: Sharpest change 1.6 m/s³, 8.2 s**
+
+![Limo Curve editor with Limo Sine Easing and Limo Jerk Cap both on](ui_limo_curve_cap_sine_crop.png)
 
 With both toggles off, the default bump kernel front-loads the acceleration curve. Limo Sine Easing makes the
 curve a symmetric ease-in/ease-out ramp, lowering the jerk peak shown under "Sharpest change". Limo Jerk Cap
-replaces that with a 1.6 m/s³ ceiling at low speed plus rounded shoulders, so the ramp is slower and the target
-arrival moves out further; the Ease-off slider still bounds it for slower curves. With both toggles enabled the
-editor shows the same plots as Limo Jerk Cap alone, because Jerk Cap takes precedence. "Strongest push" is
-2.00 m/s² in every capture. Full-screen captures are in `ui_limo_curve_bump.png`, `ui_limo_curve_sine.png`, and
-`ui_limo_curve.png`.
+bounds the acceleration slope of whichever shape is selected: it caps the peak at 1.6 m/s³ at low speed and
+rounds the shoulders, while the Acceleration curve still starts as a bump or as a sine ramp depending on Limo
+Sine Easing. The four states differ in early acceleration even where both capped states report the same peak:
+
+| Toggles | Sharpest change | Time to 97% | Acceleration at 0.5 s | Acceleration at 1.0 s |
+|---|---:|---:|---:|---:|
+| Bump | 2.6 m/s³ | 7.5 s | 1.07 m/s² | 1.90 m/s² |
+| Sine Easing | 2.2 m/s³ | 7.8 s | 0.42 m/s² | 1.48 m/s² |
+| Bump + Jerk Cap | 1.6 m/s³ | 8.2 s | 0.50 m/s² | 1.30 m/s² |
+| Sine Easing + Jerk Cap | 1.6 m/s³ | 8.2 s | 0.41 m/s² | 1.21 m/s² |
+
+The both-on state keeps Sine Easing's gentle initial rise (`0.41 m/s²` at 0.5 s) while respecting the comfort
+ceiling (`1.6 m/s³`), rather than falling back to the bump shape. "Strongest push" is 2.00 m/s² in every capture.
+Full-screen captures are in `ui_limo_curve.png` and the other curve captures.
 
 ## What Limo mode does
 
@@ -82,11 +95,12 @@ editor shows the same plots as Limo Jerk Cap alone, because Jerk Cap takes prece
 update (20 Hz). It smooths the planner's acceleration target with unit-area FIR windows:
 
 - **Cruise window** — carries the selected curve shape. Default mode uses a compact-support, infinitely
-  differentiable bump whose onset is set by Build-up. `LimoSineEasing` uses a half-sine kernel. `LimoJerkCap`
-  uses a rate limiter followed by a short 0.4 s half-sine window.
-- **Rise window** — limits how quickly positive lead/model acceleration may build up.
-- **Blend window** — a short 0.2 s window so lead/model changes have rounded corners. The lead and model plans are
-  read `blend.delay + 0.1 s` ahead so following a lead responds on time.
+  differentiable bump whose onset is set by Build-up. `LimoSineEasing` uses a half-sine kernel. The kernel is
+  chosen by Sine Easing independently of `LimoJerkCap`.
+- **Rise window** — limits how quickly positive lead/model acceleration may build up; it follows the same shape
+  selection.
+- **Blend window** — a short 0.2 s window so lead/model changes have rounded corners; it also uses the selected
+  shape. The lead and model plans are read `blend.delay + 0.1 s` ahead so following a lead responds on time.
 
 Cruise works from a *committed speed*: current speed plus acceleration still pending in the cruise window, blend
 window, and actuator delay. The cruise law is
@@ -98,27 +112,42 @@ The output is still bounded by the lead and model targets. `BLEND_MARGIN` and `L
 target above their braking request only while a change blends in, and drop to the request itself once real braking
 is asked for.
 
-### Jerk cap mode
+### Jerk cap composition
 
 Stock cruise limits its acceleration ramp with the speed-dependent `J_CRUISE` profile. `LimoJerkCap` uses the same
-ceiling and new code applies it as a rate limit:
+ceiling:
 
 ```
 JERK_CAP_BP   = [0, 10, 25, 40] m/s
 JERK_CAP_VALS = [1.6, 1.2, 0.8, 0.6] m/s³
 ```
 
-The rate is `min(jerk_cap(v_ego), curve.strength / max(curve.ease_time - 0.4 s, dt))`, so the comfort ceiling sets
-the maximum jerk while the curve's Ease-off setting still makes a full push slower when requested (notably the
-Relaxed curve, where 1.2 m/s² over 2.4 s gives a 0.6 m/s³ effective cap).
+The cap is a feed-forward, jerk-limited tracker applied *after* the shaped cruise acceleration, not a replacement
+for the shape or an input-time rate limiter. Each 20 Hz step:
 
-The rate limit runs on the cruise window input; a 0.4 s half-sine window rounds the corners in and out. The
-remaining speed in the rate-limited ramp is added to `committed_speed`, so cruise starts backing off early enough
-that the limiter does not carry it past the set speed. Without that term, a simulated launch overshot by about
-0.85 m/s.
+1. The shaped cruise acceleration `raw` comes from the cruise window selected by Limo Sine Easing and the curve.
+2. The tracker computes the shaped curve's slope `(raw - raw_prev) / dt` and adds a feedback correction
+   `JERK_TRACK_GAIN * (raw_prev - accel)`, so it follows the curve when the cap is not needed and closes any gap
+   while the cap is active. Using `raw_prev` in the error term makes the tracker transparent when the curve is
+   already under the ceiling.
+3. The requested jerk passes through a soft band below `JERK_SOFT_BAND = 0.8` of the ceiling and blends
+   continuously to the ceiling with zero slope in the top 20%, so the ceiling is never exceeded and there is no
+   snap corner where the cap engages or releases.
+4. Jerk itself changes no faster than `ceiling / JERK_SLEW_TIME` (`JERK_SLEW_TIME = 0.3 s` to build from zero to
+   the ceiling), so a front-loaded bump cannot step straight to the cap at onset.
+5. The acceleration is integrated from the bounded jerk. `raw` uses the curve's own Ease-off shape; a soft curve
+   whose natural jerk is already below the ceiling is passed through effectively unchanged (the relaxed curve's
+   `1.2 m/s²` over `2.4 s` sine preview is identical with or without the cap).
 
-`LimoJerkCap` takes precedence over `LimoSineEasing` when both are enabled: the cap mode defines its own smooth
-window and corner rounding.
+The rate ceiling is `jerk_cap(v_ego)`. The shaped curve itself still determines the acceleration profile, so
+`LimoSineEasing` and `LimoJerkCap` are independent toggles that compose: Sine Easing changes the shape, and Jerk
+Cap bounds its slope.
+
+To keep the cruise law and early approach correct, `_pending_stream()` simulates the future shaped cruise output
+through the same tracker, including the tail after the window is empty, for both `committed_speed` and
+`approach_distance`. This predicts the remaining capped ramp and decay instead of assuming a linear input ramp.
+Without that prediction, a simulated launch overshot the set speed by about 0.85 m/s. When the cap is not active
+the original closed-form window pending is used.
 
 ### 100 Hz target reconstruction
 
@@ -142,6 +171,9 @@ resets outside PID control and whenever Limo did not shape the plan target.
   frame, and the smoother runs only when `longitudinalPlanSP.limo.active` is true and the controller is in PID.
 - **Limo's own braking is bounded.** Cruise deceleration is capped at `CRUISE_DECEL = 0.5 m/s²` regardless of the
   map or set speed, and acceleration is capped by the curve strength and `ACCEL_MAX`.
+- **Jerk cap only bounds the slope.** It never changes the lead/model limits, never replaces Sine Easing's kernel,
+  and is bypassed when the shaped curve is already below the comfort ceiling. The tracked output is also clamped
+  to the curve strength so the cap cannot nudge cruise above the configured acceleration.
 - **SCC Vision stays out.** While SCC Vision owns the speed target, and for 4 s after it releases, Limo does not
   smooth the target (`cruise_target()` returns `None`).
 - **Hill/disturbance rejection.** A bounded disturbance estimate (`DISTURBANCE_MAX = 0.4 m/s²`) compensates
@@ -173,55 +205,70 @@ at 100 Hz. Standard personality.
 | Launch 0→50 km/h | Stock (Limo off) | 50.43 km/h | 11.62 s | 1.53 | 43.27 |
 | | Bump | 50.58 km/h | 12.33 s | 1.94 | 6.54 |
 | | Sine | 50.67 km/h | 13.28 s | 1.82 | 3.38 |
-| | **Jerk cap** | **50.34 km/h** | **10.15 s** | **1.44** | **3.25** |
+| | **Bump + Jerk Cap** | **50.29 km/h** | **10.11 s** | **1.42** | **3.30** |
+| | **Sine + Jerk Cap** | **50.40 km/h** | **11.90 s** | **1.43** | **2.93** |
 | Set speed 70→50 km/h | Stock | 49.92 km/h | 12.95 s | 0.81 | 8.55 |
 | | Bump | 49.86 km/h | 13.11 s | 0.49 | 1.64 |
 | | Sine | 49.84 km/h | 13.42 s | 0.45 | 0.84 |
-| | **Jerk cap** | **49.89 km/h** | **13.19 s** | **0.68** | **1.92** |
+| | **Bump + Jerk Cap** | **49.91 km/h** | **13.25 s** | **0.50** | **1.61** |
+| | **Sine + Jerk Cap** | **49.89 km/h** | **13.50 s** | **0.45** | **0.84** |
 | Set speed 70→100 km/h | Stock | 102.24 km/h | 10.51 s | 0.91 | 8.55 |
 | | Bump | 100.50 km/h | 9.25 s | 1.94 | 6.54 |
 | | Sine | 100.59 km/h | 10.21 s | 1.82 | 3.38 |
-| | **Jerk cap** | **100.23 km/h** | **8.05 s** | **0.86** | **1.92** |
+| | **Bump + Jerk Cap** | **100.19 km/h** | **7.98 s** | **0.86** | **1.95** |
+| | **Sine + Jerk Cap** | **100.28 km/h** | **7.90 s** | **0.86** | **1.91** |
 
-The 100 Hz target reconstruction accounts for the final snap reduction: before it, the jerk-cap run measured
-11.64 m/s⁴ on launch and 6.90 m/s⁴ on both set-speed changes; after it, 3.25 and 1.92 m/s⁴. Stock's 43.27 m/s⁴
-launch peak is an onset step in the harness at about 0.2 s; its steady interior spikes are around 10 m/s⁴. The
-jerk-cap run starts with small ramp-in increments instead of that onset step, and all three Limo shapes lose the
-20 Hz staircase spikes.
+The combined states are the best of both: both cap states hold the body jerk to 1.42–1.43 m/s³ on launch with
+lower snap than the uncapped shapes, and both settle and overshoot less than stock or uncapped Limo on the
+acceleration maneuver. On launch, bump + cap is the fastest and sine + cap keeps the gentler sine start (settle
+11.90 s against uncapped sine's 13.28 s). At 70→50 km/h the natural shaped jerk is already below the speed's
+comfort ceiling (about 0.95 m/s³), so the cap passes both shapes through essentially untouched. At 70→100 km/h the
+speed-dependent ceiling binds; both cap states cut jerk to 0.86 m/s³, reduce snap to about 1.9 m/s⁴, and cut the
+target overshoot from stock's 102.24 km/h to 100.19–100.28 km/h.
+
+The 100 Hz target reconstruction accounts for the final snap reduction: the earlier cap implementation measured
+11.64 m/s⁴ on launch and 6.90 m/s⁴ on both set-speed changes before it; after it, the composable tracker measures
+3.30/2.93 m/s⁴ on launch and 1.95/1.91 m/s⁴ on acceleration, with no 20 Hz staircase spikes. Stock's 43.27 m/s⁴
+launch peak is an onset step in the harness at about 0.2 s; its steady interior spikes are around 10 m/s⁴.
 
 ### Launch 0 → 50 km/h
 
 ![Launch 0 to 50 km/h](launch_0_to_50.png)
 
-Stock reaches its 1.6 m/s³ ceiling quickly and then holds full acceleration with a sharp onset; the jerk-cap trace
-builds at the same ceiling with rounded shoulders and reaches 50 km/h sooner than the bump and sine modes.
+Stock reaches its 1.6 m/s³ ceiling quickly with a sharp onset. The capped states build to the same ceiling with
+smooth shoulders; bump + cap reaches 50 km/h sooner, while sine + cap preserves the sine ramp's gentler start.
 
 ### Launch body jerk and snap
 
 ![Body jerk and snap during the launch](launch_derivatives.png)
 
-The jerk-cap curve stays under the stock jerk peak while its snap peaks at about 3.25 m/s⁴ against stock's onset
-spike.
+Both cap states stay at or under the stock jerk peak while their snap peaks at 3.30 m/s⁴ (bump + cap) and
+2.93 m/s⁴ (sine + cap) against stock's 43.27 m/s⁴ onset spike.
 
 ### Cruise set speed 70 → 50 km/h
 
 ![Cruise set speed 70 to 50 km/h](set_speed_70_to_50.png)
 
-At 70 km/h the comfort ceiling is about 0.95 m/s³, so the cap mode's deceleration ramp is gentler than stock's,
-with a 0.68 m/s³ body jerk peak and no speed undershoot beyond the harness noise.
+At 70 km/h the comfort ceiling is about 0.95 m/s³; the shaped deceleration ramps are already gentler than that, so
+the cap leaves both shapes untouched, with 0.50 and 0.45 m/s³ body jerk peaks and no speed undershoot beyond the
+harness noise.
 
 ### Cruise set speed 70 → 100 km/h
 
 ![Cruise set speed 70 to 100 km/h](set_speed_70_to_100.png)
 
-The high-speed cap keeps the acceleration ramp at a 0.86 m/s³ peak while the body peaks at 100.23 km/h rather than
-stock's 102.24 km/h overshoot.
+The high-speed cap bounds the acceleration ramp at 0.86 m/s³ while the body peaks at 100.19–100.28 km/h rather
+than stock's 102.24 km/h overshoot.
 
 ## Limitations and notes
 
 - Limo mode is labelled Alpha in the settings UI. The shaping is enabled only with openpilot longitudinal control.
 - The numbers above come from the EV6 harness with a fitted plant model. They have not yet been validated against
   accelerometer logs on a physical drive, and other vehicles/platforms need their own validation.
+- The jerk tracker has one 50 ms feedback step; when the cap binds, it follows the shaped curve as closely as the
+  smooth saturation and slew limits allow. When the curve is already below the ceiling, it is effectively
+  transparent. The gain, soft band, and slew time are deliberately conservative comfort limits and may need
+  calibration against real accelerometer data.
 - Braking requested by a lead vehicle or the driving model is intentionally not smoothed. Crawling speeds and SCC
   Vision turns also stay on the stock behavior.
 - `LimoTargetSmoother` assumes the existing 20 Hz model/planner cadence and 100 Hz control cadence and runs only in
@@ -234,7 +281,7 @@ stock's 102.24 km/h overshoot.
 | File | Role |
 |---|---|
 | `openpilot/sunnypilot/selfdrive/controls/lib/limo_curve.py` | Curve dataclass, ranges/defaults/JSON parsing, bump/sine kernels, speed-dependent `jerk_cap()` profile |
-| `openpilot/sunnypilot/selfdrive/controls/lib/limo_mode.py` | `LimoMode`: smoothing windows, committed speed, lead/model limits, jerk-cap rate limiter, `preview()` for the UI |
+| `openpilot/sunnypilot/selfdrive/controls/lib/limo_mode.py` | `LimoMode`: smoothing windows, committed speed, lead/model limits, composable jerk-cap tracker and pending simulation, `preview()` for the UI |
 | `openpilot/sunnypilot/selfdrive/controls/lib/longitudinal_planner.py` | Integrates `LimoMode` in the planner, publishes `limo.active`/`limo.shaping`, early map approach |
 | `openpilot/selfdrive/controls/lib/longcontrol.py` | `LimoTargetSmoother` (20→100 Hz target reconstruction), soft stop, Hyundai breakaway |
 | `openpilot/selfdrive/controls/controlsd.py`, `.../controlsd_ext.py` | Subscribes to `longitudinalPlanSP`, passes `limo_active` to `LongControl` |
@@ -247,13 +294,15 @@ stock's 102.24 km/h overshoot.
 
 ## Tests
 
-Relevant suites: 291 tests passed, plus ruff checks on the touched Limo files and
+Relevant suites: 313 tests passed (1 skipped) across the Limo mode, Limo curve/preview, target-smoothing,
+curve-speed-swap, and settings UI schema/compile tests, plus ruff checks on the touched Limo files and
 `compile_settings_ui.py --check`. Covered behavior includes:
 
-- kernel and jerk-limit bounds, speed-profile interpolation and curve-ease limiting;
+- kernel and jerk-ceiling bounds, soft jerk saturation continuity, jerk slew smooth entry/exit, speed-profile
+  interpolation, and the cap leaving an already-soft curve transparent;
+- all four shaping combinations in the curve preview, including Sine Easing still shaping a capped ramp;
 - launches, set-speed changes without overshoot, closed-loop follow, anticipation, creep guard, stop/soft-stop
   behavior, breakaway, hill rejection and failure fallback;
 - lead/model braking being applied immediately and never braked less than requested;
-- all four shaping combinations in the curve preview and all curve ranges;
 - 100 Hz target upsampling, high-speed steps, abrupt braking/release pass-through, and `LongControl` gating;
 - settings UI schema/compile synchronization.

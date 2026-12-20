@@ -83,12 +83,13 @@ class CruiseLayout(Widget):
     self.limo_sine_toggle = toggle_item_sp(
       title=tr("Limo Sine Easing"),
       description=tr("Ease Limo's acceleration and cruise ramps with an easeInOutSine curve (half-sine jerk), " +
-                     "instead of the default ease."),
+                     "instead of the default ease. Sets the shape independently of Limo Jerk Cap."),
       param="LimoSineEasing")
 
     self.limo_jerk_cap_toggle = toggle_item_sp(
       title=tr("Limo Jerk Cap"),
-      description=tr("Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (1.6 to 0.6 m/s³) with smooth jerk transitions."),
+      description=tr("Cap Limo's acceleration ramp at stock cruise's speed-dependent comfort jerk ceiling (1.6 to 0.6 m/s³) " +
+                     "with smooth jerk transitions, without replacing the curve's shape. Combines with Limo Sine Easing."),
       param="LimoJerkCap")
 
     self.limo_curve_button = simple_button_item_sp(
