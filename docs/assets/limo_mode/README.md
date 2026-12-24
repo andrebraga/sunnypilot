@@ -162,8 +162,29 @@ update is treated as firm braking or a release and applied at once without inter
 the fastest planned ramp across all Limo curves and curve ranges (measured maximum about 4.1 m/s³). The smoother
 resets outside PID control and whenever Limo did not shape the plan target.
 
+### Pulling away when the lead does
+
+Standing behind a lead, the driving model sometimes keeps asking to stop while the lead drives off slowly, and the
+planner stops if any source asks to. In the logs the car sat for up to 11 s with the gap growing at 1-2 m/s until the
+driver pressed the gas (7 of 20 departures from a standstill needed the pedal). With Limo active, `LeadDeparture`
+(`lead_departure.py`) lets go of the model's stop and target once the radar has seen the lead leave for real, and the
+car follows the lead plan:
+
+- only from a standstill, behind a lead the radar and the camera both see (`modelProb > 0.5`);
+- the lead has moved 2.5 m past where it last stood still for 0.5 s, moving away at 0.5 m/s or more, for 1 s;
+- the lead plan asks to go (at least 0.1 m/s²) and the model is not braking (above -0.1 m/s²);
+- the model takes back over as soon as it brakes harder than -0.3 m/s², stops asking to stop, or the car passes
+  5 m/s; a pedal or FCW ends it at once. If the lead stops again, the lead plan stops the car behind it, and the next
+  departure can be followed the same way.
+
+`longitudinalPlanSP.limo.followingDeparture` logs when it acts. Replayed through the real planner on both bookmarked
+stalls, it let go 3.1 s and 4.9 s before the logged car moved, and nowhere else on those routes, including six
+departures where the model went on its own.
+
 ## Safety and edge behavior
 
+- **Lead departure never removes braking.** It only lets go of a model stop the model isn't braking for, and the
+  lead plan still stops the car behind the lead.
 - **Lead/model braking is immediate.** The final blend logic and margins keep Limo from asking for less braking than
   the lead or model target beyond the brief blend margin. The existing tests check random lead/model inputs and
   immediate braking responses.

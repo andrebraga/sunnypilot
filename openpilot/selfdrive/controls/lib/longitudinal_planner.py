@@ -18,6 +18,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.sunnypilot.selfdrive.controls.lib.creep_up import CreepUp
+from openpilot.sunnypilot.selfdrive.controls.lib.lead_departure import LeadDeparture
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -49,6 +50,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.mpc_anticipation = LongitudinalMpc(dt=dt)
     self.creep_up = CreepUp(dt)
     self.creep_up_failed = False
+    self.lead_departure = LeadDeparture(dt)
+    self.lead_departure_failed = False
+    self.following_departure = False  # let go of the model's stop this frame, the lead drove off
     self.anticipating = False
     self.anticipation_failed = False
     self.limo_active = False  # its plan set the acceleration this frame
@@ -153,6 +157,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         cruise_should_stop = should_stop(v_ego, cruise_target)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
+    if self.update_lead_departure(sm, v_ego, limo_active, output_a_target_mpc, output_should_stop_mpc):
+      output_a_target_e2e, output_should_stop_e2e = ACCEL_MAX, False
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
@@ -180,6 +186,21 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.update_creep_up(sm, v_ego, reset_state)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+
+  def update_lead_departure(self, sm, v_ego: float, limo_active: bool, a_lead_plan: float, lead_plan_stop: bool) -> bool:
+    """Limo mode: pull away behind a lead that drives off while the model still asks to stop"""
+    self.following_departure = False
+    if self.lead_departure_failed:
+      return False
+    try:
+      CS, action = sm['carState'], sm['modelV2'].action
+      self.following_departure = self.lead_departure.update(limo_active, v_ego, sm['radarState'].leadOne, float(a_lead_plan),
+                                                            bool(lead_plan_stop), float(action.desiredAcceleration),
+                                                            bool(action.shouldStop), self.fcw, CS.gasPressed or CS.brakePressed)
+    except Exception:
+      cloudlog.exception("lead departure failed, off until restart")
+      self.lead_departure_failed = True
+    return self.following_departure
 
   def update_creep_up(self, sm, v_ego: float, reset_state: bool) -> None:
     if self.creep_up_failed:
@@ -237,7 +258,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     a_lead_ahead = self.limo.anticipate(a_lead_ahead, self.get_anticipation(action_t + self.limo.lookahead))
     a_model_ahead = a_model
     model_v, model_a = sm['modelV2'].velocity.x, sm['modelV2'].acceleration.x
-    if len(model_v) == len(model_a) == len(ModelConstants.T_IDXS):
+    # following a lead that drove off, the model's plan to stay is let go as a whole
+    if len(model_v) == len(model_a) == len(ModelConstants.T_IDXS) and not self.following_departure:
       a_now, a_ahead = (get_accel_from_plan(model_v, model_a, ModelConstants.T_IDXS, action_t=t)
                         for t in (action_t, action_t + self.limo.lookahead))
       a_model_ahead = self.limo.model_accel(a_model, a_now, a_ahead)

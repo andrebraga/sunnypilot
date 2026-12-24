@@ -216,6 +216,7 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
     enabled @0 :Bool;  # Limo mode is on
     active @1 :Bool;  # its plan sets the acceleration this frame
     shaping @2 :Float32;  # m/s^2, its target minus what the unsmoothed plan would ask for
+    followingDeparture @3 :Bool;  # the lead drove off: the model's stop is let go, the car follows the lead plan
   }
 
   struct DynamicExperimentalControlDEPRECATED {
