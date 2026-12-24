@@ -171,6 +171,7 @@ class LongitudinalPlannerSP:
     limo.enabled = bool(self.limo.enabled)
     limo.active = bool(getattr(self, 'limo_active', False))
     limo.shaping = float(getattr(self, 'limo_shaping', 0.0))
+    limo.followingDeparture = bool(getattr(self, 'following_departure', False))
 
     # Smart Cruise Control
     smartCruiseControl = longitudinalPlanSP.smartCruiseControl
