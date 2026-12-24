@@ -4,6 +4,7 @@ Copyright (c) 2021-, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
 from functools import wraps
 from types import SimpleNamespace
 
@@ -158,6 +159,8 @@ class LimoMode:
     self._cap_raw = 0.0  # last shaped cruise acceleration, the feed-forward slope for the jerk tracker
     self._cap_accel = 0.0  # last jerk-tracked cruise acceleration
     self._cap_jerk = 0.0  # last applied jerk of the tracker
+    self._cap_cache_key: tuple | None = None
+    self._cap_cache = (0.0, 0.0)
     self.blend = Window(BLEND_TIME, dt)
     self.set_curve_kernels()
     self.lookahead = self.blend.delay + LEAD_LOOKAHEAD  # how much further ahead to read the lead and model plans
@@ -253,7 +256,7 @@ class LimoMode:
     if x <= JERK_SOFT_BAND:
       return jerk_cmd
     q = min((x - JERK_SOFT_BAND) / (1.0 - JERK_SOFT_BAND), 1.0)
-    return float(np.copysign(rate * (JERK_SOFT_BAND + (1.0 - JERK_SOFT_BAND) * q * (1.0 - q + q * q)), jerk_cmd))
+    return math.copysign(rate * (JERK_SOFT_BAND + (1.0 - JERK_SOFT_BAND) * q * (1.0 - q + q * q)), jerk_cmd)
 
   def _track_jerk(self, raw: float, raw_prev: float, out: float, jerk_prev: float, rate: float) -> tuple[float, float]:
     """One step of the jerk-limited tracker following the shaped acceleration"""
@@ -261,30 +264,55 @@ class LimoMode:
     jerk_cmd = self._soft_jerk(raw_dot + JERK_TRACK_GAIN * (raw_prev - out), rate)
     # Smooth entry and exit: jerk itself changes no faster than it can build to the ceiling
     slew = rate / JERK_SLEW_TIME * self.dt
-    jerk = jerk_prev + clip(jerk_cmd - jerk_prev, -slew, slew)
+    jerk = jerk_prev + min(max(jerk_cmd - jerk_prev, -slew), slew)
     return out + jerk * self.dt, jerk
 
   def _pending_stream(self, window: Window) -> tuple[float, float]:
     """(pending acceleration, its time moment) for this window, through the jerk cap when it applies to cruise"""
     if not self.jerk_cap or window is not self.cruise:
       return self._pending(window), float((window.history + self.disturbance) @ window.pending_moment) * self.dt
+    return self._pending_capped()
 
+  def _pending_capped(self) -> tuple[float, float]:
+    """
+    What is still to come out of the cruise window, run through the jerk tracker. It doesn't depend on the target, so
+    it is worked out once per state: the map and speed limit controllers ask for it for every point ahead, and plannerd
+    runs on camerad's core at real-time priority, where a slow frame starves the cameras.
+    """
+    window = self.cruise
     h = window.history + self.disturbance
-    kernel = window.kernel
+    rate = self._jerk_rate()
+    key = (h.tobytes(), window.kernel.tobytes(), self._cap_accel, self._cap_raw, self._cap_jerk, rate)
+    if key == self._cap_cache_key:
+      return self._cap_cache
+
     n = window.n
-    out, raw_prev, jerk, rate = self._cap_accel, self._cap_raw, self._cap_jerk, self._jerk_rate()
+    # raws[k - 1] = h[:n - k] @ kernel[k:], what the window puts out k frames from now with nothing new going in
+    raws = np.correlate(window.kernel, h, mode="full")[n:].tolist()
+    out, raw_prev, jerk = self._cap_accel, self._cap_raw, self._cap_jerk
+    dt = self.dt
+    gain = JERK_TRACK_GAIN
+    slew = rate / JERK_SLEW_TIME * dt
+    soft = JERK_SOFT_BAND * rate
+    last = n + int(round(JERK_TAIL_TIME / dt))
     pending = moment = 0.0
     k = 1
     while k <= n or abs(out) > 1e-5:
-      raw = float(h[:n - k] @ kernel[k:]) if k <= n else 0.0
-      out, jerk = self._track_jerk(raw, raw_prev, out, jerk, rate)
+      raw = raws[k - 1] if k < n else 0.0
+      jerk_cmd = (raw - raw_prev) / dt + gain * (raw_prev - out)
+      if abs(jerk_cmd) > soft:
+        jerk_cmd = self._soft_jerk(jerk_cmd, rate)
+      jerk += min(max(jerk_cmd - jerk, -slew), slew)
+      out += jerk * dt
       raw_prev = raw
-      pending += out * self.dt
-      moment += k * self.dt * out * self.dt
+      pending += out
+      moment += k * out
       k += 1
-      if k > n + int(round(JERK_TAIL_TIME / self.dt)):
+      if k > last:
         break
-    return pending, moment
+    self._cap_cache_key = key
+    self._cap_cache = (pending * dt, moment * dt * dt)
+    return self._cap_cache
 
   @fail_safe(0.0)
   def approach_distance(self, v_target: float) -> float:

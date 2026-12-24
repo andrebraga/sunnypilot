@@ -197,6 +197,54 @@ class TestLimoMode(OpenpilotTestCase):
     assert over.any()
     assert abs(jerk[over][0]) < np.abs(jerk).max() and abs(jerk[over][-1]) < np.abs(jerk).max()
 
+  def test_jerk_cap_prediction_matches_the_tracker(self):
+    limo, car = make_limo(), Car(10.0)
+    limo.sine_easing = True
+    limo.jerk_cap = True
+    limo.set_curve_kernels()
+    for frames, v_cruise in ((20, 25.0), (30, 12.0), (15, 30.0)):
+      drive(limo, car, frames, v_cruise)
+      # reference: step the tracker frame by frame on the window's own output, nothing new going in
+      window, n = limo.cruise, limo.cruise.n
+      h = window.history + limo.disturbance
+      out, raw_prev, jerk, rate = limo._cap_accel, limo._cap_raw, limo._cap_jerk, limo._jerk_rate()
+      pending = moment = 0.0
+      for k in range(1, n + int(round(2.0 / DT_MDL)) + 1):
+        raw = float(h[:n - k] @ window.kernel[k:]) if k <= n else 0.0
+        out, jerk = limo._track_jerk(raw, raw_prev, out, jerk, rate)
+        raw_prev = raw
+        pending += out * DT_MDL
+        moment += k * DT_MDL * out * DT_MDL
+        if k >= n and abs(out) <= 1e-5:
+          break
+      limo._cap_cache_key = None
+      got = limo._pending_capped()
+      assert abs(got[0] - pending) < 1e-9 and abs(got[1] - moment) < 1e-9
+
+  def test_jerk_cap_prediction_is_worked_out_once_per_frame(self):
+    # the map controller asks for the approach distance of every point ahead, plannerd shares camerad's core
+    limo, car = make_limo(), Car(20.0)
+    limo.jerk_cap = True
+    limo.set_curve_kernels()
+    drive(limo, car, 30, 25.0)
+    calls = []
+    correlate = np.correlate
+    def counting(*args, **kwargs):
+      calls.append(1)
+      return correlate(*args, **kwargs)
+    np.correlate = counting
+    try:
+      for _ in range(5):
+        limo.start_frame(car.v, car.a, Personality.standard, True)
+        for v_target in np.linspace(5.0, 19.0, 60):
+          limo.approach_distance(float(v_target))
+        cruise_target = limo.cruise_target(15.0, LongitudinalPlanSource.cruise)
+        accel, _ = limo.plan(cruise_target, ACCEL_MAX, ACCEL_MAX, ACCEL_MAX, ACCEL_MAX, np.inf, False)
+        car.step(accel)
+    finally:
+      np.correlate = correlate
+    assert len(calls) <= 5 * 2
+
   def test_soft_jerk_is_continuous_and_ceiling_bounded(self):
     rate = 1.6
     cmds = np.linspace(-3 * rate, 3 * rate, 6001)
