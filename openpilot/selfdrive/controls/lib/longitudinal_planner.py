@@ -19,6 +19,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.sunnypilot.selfdrive.controls.lib.creep_up import CreepUp
 from openpilot.sunnypilot.selfdrive.controls.lib.lead_departure import LeadDeparture
+from openpilot.sunnypilot.selfdrive.controls.lib.lead_stop import LeadStop, model_rest_distance
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -53,6 +54,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.lead_departure = LeadDeparture(dt)
     self.lead_departure_failed = False
     self.following_departure = False  # let go of the model's stop this frame, the lead drove off
+    self.lead_stop = LeadStop()
+    self.lead_stop_failed = False
+    self.lead_stop_active = False  # the lead plan, not the model, brings the car to rest behind the lead this frame
     self.anticipating = False
     self.anticipation_failed = False
     self.limo_active = False  # its plan set the acceleration this frame
@@ -94,6 +98,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
+      self.lead_stop.reset()
 
     limo_active = self.limo.enabled and not reset_state
     if not limo_active:
@@ -159,6 +164,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
     if self.update_lead_departure(sm, v_ego, limo_active, output_a_target_mpc, output_should_stop_mpc):
       output_a_target_e2e, output_should_stop_e2e = ACCEL_MAX, False
+    elif self.update_lead_stop(sm, v_ego, output_a_target_e2e):
+      # the lead plan's own stop flag stops the car where its gap ends
+      output_a_target_e2e, output_should_stop_e2e = LeadStop.accel(output_a_target_e2e, output_a_target_mpc), False
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
@@ -172,7 +180,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       candidates[1] = (limo_a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
-    self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.limo_active = limo_plan is not None
     self.limo_shaping = float(limo_plan[0] - unsmoothed_a_target) if limo_plan is not None else 0.0
     if limo_plan is not None:
@@ -183,7 +191,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       if limo_a_target is not None:
         output_a_target = limo_a_target
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
-    self.update_creep_up(sm, v_ego, reset_state)
+    # set once a frame: the stop flag is debounced on release, so a second write would restart the debounce
+    self.output_should_stop = self.update_creep_up(sm, v_ego, reset_state, output_should_stop)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 
@@ -202,9 +211,26 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.lead_departure_failed = True
     return self.following_departure
 
-  def update_creep_up(self, sm, v_ego: float, reset_state: bool) -> None:
+  def update_lead_stop(self, sm, v_ego: float, a_model: float) -> bool:
+    """Gap in Stopped Traffic: the model stopping for the lead hands the last metres to the lead plan"""
+    self.lead_stop_active = False
+    if self.lead_stop_failed:
+      return False
+    try:
+      CS, model = sm['carState'], sm['modelV2']
+      gap = self.mpc.stop_distance if self.mpc.stop_distance < STOP_DISTANCE else np.nan
+      self.lead_stop_active = self.lead_stop.update(v_ego, CS.standstill, sm['radarState'].leadOne, gap,
+                                                    model_rest_distance(model.position.x, model.velocity.x),
+                                                    float(a_model), self.fcw, CS.gasPressed or CS.brakePressed)
+    except Exception:
+      cloudlog.exception("lead stop failed, off until restart")
+      self.lead_stop_failed = True
+    return self.lead_stop_active
+
+  def update_creep_up(self, sm, v_ego: float, reset_state: bool, output_should_stop: bool) -> bool:
+    """Returns should_stop, the creep up's own while it closes up"""
     if self.creep_up_failed:
-      return
+      return output_should_stop
     try:
       CS = sm['carState']
       gap = self.mpc.stop_distance if self.mpc.stop_distance < STOP_DISTANCE else np.nan
@@ -212,10 +238,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                                    not reset_state, self.fcw, CS.gasPressed or CS.brakePressed)
       if creep is not None:
         self.output_a_target = float(np.clip(creep[0], ACCEL_MIN, ACCEL_MAX))
-        self.output_should_stop = creep[1]
+        return bool(creep[1])
     except Exception:
       cloudlog.exception("creep up failed, off until restart")
       self.creep_up_failed = True
+    return output_should_stop
 
   def update_anticipation(self, sm, limo_active: bool, prev_accel_constraint: bool) -> None:
     curve = self.limo.curve
@@ -258,8 +285,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     a_lead_ahead = self.limo.anticipate(a_lead_ahead, self.get_anticipation(action_t + self.limo.lookahead))
     a_model_ahead = a_model
     model_v, model_a = sm['modelV2'].velocity.x, sm['modelV2'].acceleration.x
-    # following a lead that drove off, the model's plan to stay is let go as a whole
-    if len(model_v) == len(model_a) == len(ModelConstants.T_IDXS) and not self.following_departure:
+    # following a lead that drove off, or closing up behind one, the model's plan to stop is let go as a whole
+    if len(model_v) == len(model_a) == len(ModelConstants.T_IDXS) and not (self.following_departure or self.lead_stop_active):
       a_now, a_ahead = (get_accel_from_plan(model_v, model_a, ModelConstants.T_IDXS, action_t=t)
                         for t in (action_t, action_t + self.limo.lookahead))
       a_model_ahead = self.limo.model_accel(a_model, a_now, a_ahead)

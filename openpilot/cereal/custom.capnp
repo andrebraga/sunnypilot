@@ -207,9 +207,15 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
   events @6 :List(OnroadEventSP.Event);
   e2eAlerts @7 :E2eAlerts;
   limo @8 :Limo;
+  stopGap @9 :StopGap;
 
   deprecated :group {
     dec @0 :DynamicExperimentalControlDEPRECATED;
+  }
+
+  struct StopGap {
+    leadStop @0 :Bool;  # the model stops for the lead: the lead plan's gap (StopDistance) sets where the car comes to rest
+    creepUp @1 :Bool;  # closing up at a walk after a stop that ended short of the gap
   }
 
   struct Limo {

@@ -7,6 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 import numpy as np
 
 from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 
 # Gap in Stopped Traffic: a stop that ends further back than the gap, behind a car that stands, closes up at a walk.
 # Stops end short because the approach is planned for the stock distance. Standing still nothing else closes the gap:
@@ -14,6 +15,7 @@ from openpilot.common.realtime import DT_MDL
 SETTLE_TIME = 1.5  # s, standing still before it closes up, the queue has settled
 MIN_EXCESS = 1.0  # m, further back than the gap than this
 MAX_EXCESS = 2.5  # m, but no more. further back than that the model holds for a reason (a crossing, a junction box)
+STOCK_SLACK = 0.75  # m, except that a stop at the stock distance, as the model or the stock plan makes it, always closes up
 SPEED = 0.45  # m/s, at most (1.6 km/h)
 ACCEL = 0.3  # m/s^2, to get rolling
 DECEL = 0.4  # m/s^2, it plans to stop at the gap with this
@@ -22,11 +24,13 @@ RESPONSE = 0.4  # s, of the car, rolled before braking takes hold
 SPEED_TAU = 0.5  # s
 ABORT_DECEL = -0.6  # m/s^2, stopping when the scene changes and nothing else brakes for it (lead lost, too long)
 CLOSER_DECEL = -1.0  # m/s^2, something stepped in between
-FIRM_BRAKE = -0.3  # m/s^2, anything braking harder than this wins over it
+# m/s^2, anything braking harder than this wins over it. Rolling at a walk up to a car it would rather have stopped
+# further back from, the model asks for -0.45 typically and up to -0.93 (the user's drives): that is not a reason to stop
+FIRM_BRAKE = -1.0
 LEAD_STILL = 0.3  # m/s, the car ahead stands
 LEAD_JUMP = 0.5  # m, the car ahead coming closer than it can by us rolling: something else is there
 MODEL_PROB = 0.5  # the camera sees the car the radar does
-MAX_TIME = 8.0  # s
+MAX_TIME = 12.0  # s, closing up from the stock distance at a walk takes about 9
 
 
 class CreepUp:
@@ -43,6 +47,11 @@ class CreepUp:
 
   def reset(self) -> None:
     self.__init__(self.dt)
+
+  @staticmethod
+  def furthest_start(gap: float) -> float:
+    """The furthest back from the car ahead that closing up starts"""
+    return max(gap + MAX_EXCESS, STOP_DISTANCE + STOCK_SLACK)
 
   @staticmethod
   def lead_ok(lead) -> bool:
@@ -86,7 +95,7 @@ class CreepUp:
     if not self.active:
       if self.done or self.standing < SETTLE_TIME or not self.lead_ok(lead) or a_target < FIRM_BRAKE:
         return None
-      if not MIN_EXCESS <= lead.dRel - gap <= MAX_EXCESS:
+      if not (lead.dRel - gap >= MIN_EXCESS and lead.dRel <= self.furthest_start(gap)):
         return None
       self.active, self.time, self.travelled, self.start_gap = True, 0.0, 0.0, float(lead.dRel)
 

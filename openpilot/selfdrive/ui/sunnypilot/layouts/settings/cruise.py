@@ -28,9 +28,11 @@ ICMB_UNAVAILABLE_LONG_AVAILABLE = tr_noop("Disable the sunnypilot Longitudinal C
 ICMB_UNAVAILABLE_LONG_UNAVAILABLE = tr_noop("sunnypilot Longitudinal Control is the default longitudinal control for this platform.")
 
 STOP_DISTANCE_DESCRIPTION = tr_noop("How far behind the car ahead sunnypilot comes to rest in stopped traffic. " +
-                                    "Stock leaves about 4.5 m, which invites cut-ins. It closes in gently at a crawl, and if a stop " +
-                                    "still ends up to 2.5 m further back, it creeps up at walking pace once the car ahead has stood for " +
-                                    "a moment and radar and camera both see it. Any braking, a pedal or something stepping in stops it.")
+                                    "Stock leaves 5-6 m, where people stop, which invites cut-ins. When the driving model stops for " +
+                                    "the car ahead, this gap sets where, closing in gently at a crawl. A stop that still ends short " +
+                                    "creeps up at walking pace once the car ahead has stood for a moment and radar and camera both " +
+                                    "see it. The model stopping for anything else, firm braking, a pedal or something stepping in " +
+                                    "stops it.")
 STOP_DISTANCE_VALUES = {0: 25, 1: 30, 2: 35, 3: 40, 4: 0}  # dm, 0 is stock
 
 

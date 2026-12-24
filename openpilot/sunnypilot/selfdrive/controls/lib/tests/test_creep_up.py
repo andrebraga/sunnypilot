@@ -10,7 +10,9 @@ import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.sunnypilot.selfdrive.controls.lib.creep_up import CreepUp, ACCEL, CLOSER_DECEL, FIRM_BRAKE, MAX_EXCESS, SETTLE_TIME, SPEED
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
+from openpilot.sunnypilot.selfdrive.controls.lib.creep_up import CreepUp, ACCEL, CLOSER_DECEL, FIRM_BRAKE, MAX_EXCESS, SETTLE_TIME, SPEED, \
+  STOCK_SLACK
 
 GAP = 3.0
 
@@ -72,9 +74,20 @@ class TestCreepUp(OpenpilotTestCase):
 
   def test_not_from_far_back(self):
     # the model holds back that far for a reason: a crossing, a junction box
-    c, car = CreepUp(), Car(GAP + MAX_EXCESS + 0.5)
+    c, car = CreepUp(), Car(CreepUp.furthest_start(GAP) + 0.5)
     run(c, car, 6.0)
     assert car.x == 0.0 and not c.active
+
+  def test_closes_up_from_a_stop_at_the_stock_distance(self):
+    # the model stops where people do, about the stock distance back, even with a closer gap set
+    for start in (STOP_DISTANCE, STOP_DISTANCE + STOCK_SLACK - 0.05):
+      c, car = CreepUp(), Car(start)
+      run(c, car, 20.0)
+      assert c.done and abs(car.gap - GAP) < 0.3, start
+
+  def test_a_close_gap_still_starts_up_to_max_excess_back(self):
+    gap = 4.5
+    assert CreepUp.furthest_start(gap) == gap + MAX_EXCESS
 
   def test_not_without_a_still_car_seen_by_both(self):
     for ld in (lead(present=False), lead(radar=False), lead(prob=0.2), lead(v=1.0)):
@@ -83,12 +96,18 @@ class TestCreepUp(OpenpilotTestCase):
       assert car.x == 0.0
 
   def test_not_off_stock_or_firm_braking(self):
-    for kw in ({"enabled": False}, {"fcw": True}, {"pedal": True}, {"a_target": -0.5}):
+    for kw in ({"enabled": False}, {"fcw": True}, {"pedal": True}, {"a_target": FIRM_BRAKE - 0.2}):
       c, car = CreepUp(), Car(5.0)
       run(c, car, 5.0, **kw)
       assert car.x == 0.0, kw
     c, car = CreepUp(), Car(5.0)
     assert all(c.update(0.0, True, 0.0, lead(5.0), np.nan, True, False, False) is None for _ in range(100))
+
+  def test_rolls_through_the_models_usual_braking_at_a_walk(self):
+    # rolling up to a car it would have stopped further back from, the model asks for about -0.45, up to -0.93
+    c, car = CreepUp(), Car(5.0)
+    run(c, car, 15.0, a_target=-0.9)
+    assert c.done and abs(car.gap - GAP) < 0.3
 
   def test_stops_for_something_stepping_in(self):
     c, car = CreepUp(), Car(5.2)

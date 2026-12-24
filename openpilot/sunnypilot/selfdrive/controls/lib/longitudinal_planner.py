@@ -75,7 +75,12 @@ class LongitudinalPlannerSP:
     self.output_a_target = 0.
     self.stop_hold = StopHold()
 
-  # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
+    self.params = Params()
+    self.stop_distance = STOP_DISTANCE
+    self.stop_distance_frame = -1
+    self.brake_ceiling = 0.0
+
+  # LongitudinalPlanner assigns this once a frame: a release shorter than the debounce keeps the stop
   @property
   def output_should_stop(self) -> bool:
     return self.stop_hold.should_stop
@@ -83,11 +88,6 @@ class LongitudinalPlannerSP:
   @output_should_stop.setter
   def output_should_stop(self, should_stop: bool) -> None:
     self.stop_hold.update(should_stop)
-
-    self.params = Params()
-    self.stop_distance = STOP_DISTANCE
-    self.stop_distance_frame = -1
-    self.brake_ceiling = 0.0
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']
@@ -172,6 +172,10 @@ class LongitudinalPlannerSP:
     limo.active = bool(getattr(self, 'limo_active', False))
     limo.shaping = float(getattr(self, 'limo_shaping', 0.0))
     limo.followingDeparture = bool(getattr(self, 'following_departure', False))
+    stop_gap = longitudinalPlanSP.stopGap
+    stop_gap.leadStop = bool(getattr(self, 'lead_stop_active', False))
+    creep_up = getattr(self, 'creep_up', None)
+    stop_gap.creepUp = bool(creep_up is not None and (creep_up.active or creep_up.stopping))
 
     # Smart Cruise Control
     smartCruiseControl = longitudinalPlanSP.smartCruiseControl
