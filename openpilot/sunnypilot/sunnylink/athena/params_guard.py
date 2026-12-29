@@ -7,10 +7,12 @@ See the LICENSE.md file in the root directory for more details.
 # Parameters that should never be remotely modified
 BLOCKED_PARAMS = {
   "AdbEnabled",
+  "AthenadUploadQueue",  # athenad uploads any path listed here
   "BluetoothAllowed",
   "BluetoothEnabled",
   "CompletedSunnylinkConsentVersion",
   "CompletedTrainingVersion",
+  "CompletedTrainingVersionSP",
   "DoReboot",  # manager exits at once, even onroad
   "DoShutdown",
   "DoUninstall",
