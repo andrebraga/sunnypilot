@@ -94,6 +94,12 @@ class TestOpaquePerBrandFlags(OpenpilotTestCase):
   def test_toyota_enhanced_bsm_available_default_false(self, caps):
     assert caps["toyota_enhanced_bsm_available"] is False
 
+  def test_toyota_auto_hold_available_field_present(self):
+    assert "toyota_auto_hold_available" in CAPABILITY_FIELDS
+
+  def test_toyota_auto_hold_available_default_false(self, caps):
+    assert caps["toyota_auto_hold_available"] is False
+
 
 class TestCapabilitiesShape(OpenpilotTestCase):
   def test_all_fields_present(self, caps):
